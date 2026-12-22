@@ -180,7 +180,16 @@ def effect(folder, p, t):
     return generate(folder, dict(t, video=segment, duration=d))
 
 
-def run(path, root=None, redo=None, validate=False, *, document=None, pending=False):
+def run(
+    path,
+    root=None,
+    redo=None,
+    validate=False,
+    *,
+    document=None,
+    pending=False,
+    files=None,
+):
     path = Path(path).resolve()
     import copy
 
@@ -196,6 +205,8 @@ def run(path, root=None, redo=None, validate=False, *, document=None, pending=Fa
         p = (base / name).resolve()
         if not p.is_file():
             raise FileNotFoundError(p)
+        if files is not None:
+            files[str(p)] = digest(p)
         return p
 
     profiles = spec.get("profiles", {})

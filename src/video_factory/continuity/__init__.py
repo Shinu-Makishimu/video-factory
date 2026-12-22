@@ -1,0 +1,90 @@
+def prompt(s):
+    offset = 1 if s["starting_frame"]["strategy"] != "reference_only" else 0
+    common = []
+    for i, ref in enumerate(s["references"], 1 + offset):
+        common.append(f"<Picture {i}>: {ref['role']} - {ref['description']}.")
+    for name, char in s.get("characters", {}).items():
+        bindings = [
+            f"<Picture {i + offset}>"
+            for i, r in enumerate(s["references"], 1)
+            if r["asset"] in char.get("reference_assets", [])
+        ]
+        common.append(
+            name
+            + ": "
+            + ", ".join(
+                bindings + ([char["appearance"]] if char.get("appearance") else [])
+            )
+            + "."
+        )
+    for label, key in [
+        ("Environment", "environment"),
+        ("Visual style", "visual_style"),
+        ("Opening", "opening_composition"),
+        ("Camera", "camera"),
+        ("Lighting", "lighting"),
+    ]:
+        if s.get(key):
+            common.append(label + ": " + s[key] + ".")
+    if s.get("constraints"):
+        common.append("Constraints: " + "; ".join(s["constraints"]) + ".")
+    if s.get("negative_instructions"):
+        common.append("Avoid: " + "; ".join(s["negative_instructions"]) + ".")
+    states = dict(s.get("props", {}))
+    elapsed = 0
+    actions = []
+    for a in s["actions"]:
+        before = dict(states)
+        for key, change in a.get("transitions", {}).items():
+            states[key] = change["to"]
+        bits = [a["action"]]
+        for label, key in [
+            ("Actors", "actors"),
+            ("Expression", "emotion"),
+            ("Camera", "camera"),
+            ("Lighting", "lighting"),
+            ("Start", "initial_state"),
+            ("End", "final_state"),
+        ]:
+            value = a.get(key)
+            if value:
+                bits.append(
+                    label
+                    + ": "
+                    + ("; ".join(value) if isinstance(value, list) else value)
+                    + "."
+                )
+        if before:
+            bits.append(
+                "Objects before: "
+                + "; ".join(k + ": " + v for k, v in before.items())
+                + "."
+            )
+        if states:
+            bits.append(
+                "Objects after: "
+                + "; ".join(k + ": " + v for k, v in states.items())
+                + "."
+            )
+        actions.append((elapsed, elapsed + a["duration_seconds"], " ".join(bits)))
+        elapsed += a["duration_seconds"]
+    ending = (
+        (" Ending: " + s["ending_composition"] + ".")
+        if s.get("ending_composition")
+        else ""
+    )
+    temporal = (
+        " ".join(
+            common
+            + [
+                f"From {start:g} to {end:g} seconds: {text}"
+                for start, end, text in actions
+            ]
+        )
+        + ending
+    )
+    for key, value in s.get("continuity", {}).items():
+        temporal += f" {key}: {value}."
+    for line in s.get("dialogue", []):
+        temporal += f" {line['speaker']} ({line['language']}, {line.get('emotion', '')}): {line['text']}"
+    return temporal
