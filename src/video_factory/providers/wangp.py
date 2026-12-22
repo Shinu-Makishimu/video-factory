@@ -1,0 +1,152 @@
+"""Shared-filesystem WanGP client. Never resend an ambiguous submission."""
+
+import asyncio
+import shutil
+import uuid
+from datetime import timedelta
+from pathlib import Path
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+
+from video_factory.storage import digest, read, write
+
+from .h3 import PROFILE, preflight
+
+
+async def rpc(endpoint, name=None, **arguments):
+    async with streamablehttp_client(endpoint, timeout=15, sse_read_timeout=86400) as (
+        r,
+        w,
+        _,
+    ):
+        async with ClientSession(
+            r, w, read_timeout_seconds=timedelta(hours=24)
+        ) as session:
+            await session.initialize()
+            if not name:
+                return [tool.name for tool in (await session.list_tools()).tools]
+            reply = await session.call_tool(name, arguments)
+            if reply.isError or not reply.structuredContent:
+                raise RuntimeError(f"{name}: {reply.content}")
+            return reply.structuredContent
+
+
+def missing_weights(config):
+    if "wan" not in config:
+        return ["wan directory unconfigured"]
+    root = config["wan"] / "ckpts"
+    patterns = [
+        "MiniMax-H3-Ref2VA-pruned*.safetensors",
+        "minimax_h3_ref2va_pdd_8step_heads*.safetensors",
+        "MiniMax-H3-audio_vae*.safetensors",
+    ]
+    return [
+        pattern
+        for pattern in patterns
+        if not any(p.stat().st_size for p in root.glob(pattern))
+    ]
+
+
+def copy_once(source, target):
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+    if digest(source) != digest(target):
+        raise RuntimeError(f"Artifact mismatch: {target}")
+
+
+class WanGP:
+    def __init__(self, config):
+        self.config = config
+
+    def call(self, name, **kwargs):
+        return asyncio.run(rpc(self.config["endpoint"], name, **kwargs))
+
+    def stage(self, name):
+        path = Path(name)
+        root = self.config["outputs"]
+        dest = root / "factory-inputs" / (digest(path) + path.suffix.lower())
+        copy_once(path, dest)
+        return "@outputs/" + dest.relative_to(root).as_posix()
+
+    def submit(self, kind, settings, folder, mode):
+        root = self.config["outputs"]
+        log = folder / (kind + ".json")
+        target = folder / ("raw.mp4" if kind == "video" else "opening.png")
+        if log.exists():
+            record = read(log)
+            if record["status"] == "submitted":
+                raise RuntimeError(
+                    f"Uncertain job. Reconcile {log} with provider before retry"
+                )
+            if record["status"] == "saved":
+                if digest(target) != record["sha256"]:
+                    raise RuntimeError(f"Changed master {target}")
+                return target
+        else:
+            if kind == "image":
+                template = self.call("wangp_templates", **PROFILE["opening"])[
+                    "settings"
+                ]
+                settings = {**template, **settings}
+            settings["image_refs"] = [self.stage(x) for x in settings["image_refs"]]
+            if settings.get("image_start"):
+                settings["image_start"] = self.stage(settings["image_start"])
+            report = self.call("wangp_validate", settings=settings, detail="full")
+            if not report.get("valid") or report.get("queue", {}).get("total_count", 0):
+                raise ValueError(f"WanGP refused or busy: {report}")
+            if kind == "video":
+                preflight(report, settings, mode)
+            record = dict(
+                status="submitted",
+                request_id="factory-" + uuid.uuid4().hex,
+                settings=settings,
+            )
+            write(log, record)
+            reply = self.call(
+                "wangp_generate",
+                settings=settings,
+                request_id=record["request_id"],
+                wait=True,
+            )
+            record.update(status="returned", result=reply)
+            write(log, record)
+        data = record["result"]
+        result = data.get("result", {})
+        matches = [
+            x
+            for x in result.get("gallery_items", [])
+            if x.get("task_id", "").startswith("mcp_" + data["job_id"] + "_")
+            and x.get("media_type") == kind
+            and (kind != "video" or x.get("role") == "final")
+        ]
+        if not result.get("success") or len(matches) != 1:
+            raise RuntimeError(f"Failed or ambiguous output: inspect {log}")
+        src = (root / matches[0]["path"].removeprefix("@outputs/")).resolve()
+        if not src.is_relative_to(root):
+            raise ValueError("Output outside shared root")
+        copy_once(src, target)
+        record.update(status="saved", sha256=digest(target))
+        write(log, record)
+        return target
+
+    def generate(self, request, folder):
+        settings = dict(request["settings"], overrides=self.config.get("overrides", ""))
+        missing = missing_weights(self.config)
+        if missing or settings["model_type"] not in self.config.get("installed", []):
+            raise RuntimeError(
+                f"Verify installed H3 weights and installed list. Missing {missing}"
+            )
+        if not self.config["outputs"].is_dir():
+            raise ValueError("Configure existing shared outputs directory")
+        if request["opening"]:
+            if "qwen_image" not in self.config["installed"]:
+                raise ValueError(
+                    "Verify opening weights and add qwen_image to installed"
+                )
+            settings["image_start"] = str(
+                self.submit("image", dict(request["opening"]), folder, None)
+            )
+        return self.submit("video", settings, folder, request["mode"])

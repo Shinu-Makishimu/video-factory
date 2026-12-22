@@ -1,0 +1,14 @@
+{
+  "version": 4,
+  "title": "Signal test",
+  "duration_seconds": 2,
+  "scenes": [{
+    "id": "test",
+    "duration_seconds": 2,
+    "finish": {
+      "source": "input.mp4",
+      "mix": {"native": 1},
+      "output": {"width": 320, "height": 192, "crf": 19}
+    }
+  }]
+}
