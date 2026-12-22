@@ -367,8 +367,15 @@
                   "$ref": "#/$defs/text"
                 },
                 "duration_seconds": {
-                  "type": "number",
-                  "exclusiveMinimum": 0
+                  "oneOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "const": "remaining"
+                    }
+                  ]
                 },
                 "action": {
                   "$ref": "#/$defs/text"
@@ -443,9 +450,16 @@
             "pattern": "^[A-Za-z0-9_-]+$"
           },
           "duration_seconds": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "maximum": 600
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 600
+              },
+              {
+                "const": "remaining"
+              }
+            ]
           },
           "preset": {
             "type": "string",
@@ -1149,11 +1163,7 @@
             }
           },
           "transition": {
-            "enum": [
-              "cut",
-              "fade",
-              "dissolve"
-            ]
+            "const": "cut"
           },
           "previous_frame": {
             "type": "boolean"
@@ -1165,6 +1175,73 @@
               "minLength": 1,
               "pattern": "\\S"
             }
+          },
+          "cast": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/text"
+            },
+            "uniqueItems": true
+          },
+          "singing": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "face",
+              "mouth",
+              "seed",
+              "prompt"
+            ],
+            "properties": {
+              "face": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "multipleOf": 2
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "mouth": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "multipleOf": 2
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "prompt": {
+                "$ref": "#/$defs/text"
+              },
+              "strength": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "resolution": {
+                "type": "integer",
+                "minimum": 256,
+                "maximum": 1024,
+                "multipleOf": 32
+              },
+              "memory_profile": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              }
+            }
           }
         },
         "required": [
@@ -1173,13 +1250,28 @@
         ],
         "additionalProperties": false
       }
+    },
+    "soundtrack": {
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/text"
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
     }
   },
   "required": [
     "version",
     "title",
-    "scenes",
-    "duration_seconds"
+    "scenes"
   ],
   "additionalProperties": false,
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1226,5 +1318,17 @@
         ]
       }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "required": [
+        "duration_seconds"
+      ]
+    },
+    {
+      "required": [
+        "soundtrack"
+      ]
+    }
+  ]
 }

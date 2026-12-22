@@ -1,0 +1,71 @@
+{
+  "version": 4,
+  "title": "Shoreline",
+  "soundtrack": {
+    "file": "song.wav"
+  },
+  "assets": {
+    "stage": "singer.png"
+  },
+  "generation": {
+    "width": 1024,
+    "height": 576,
+    "fps": 24,
+    "seed": 123,
+    "native_audio": false
+  },
+  "scenes": [
+    {
+      "id": "verse",
+      "duration_seconds": 8,
+      "starting_frame": {
+        "strategy": "provided",
+        "asset": "stage"
+      },
+      "camera": "Static medium close-up. Keep the head still.",
+      "actions": [
+        {
+          "id": "sing",
+          "duration_seconds": "remaining",
+          "action": "A solo singer performs softly while strumming a guitar."
+        }
+      ],
+      "singing": {
+        "face": [
+          400,
+          24,
+          240
+        ],
+        "mouth": [
+          494,
+          144,
+          74,
+          52
+        ],
+        "prompt": "Solo singer articulating a soft melody.",
+        "seed": 456,
+        "steps": 12,
+        "strength": 0.68,
+        "memory_profile": 5
+      }
+    },
+    {
+      "id": "shore",
+      "duration_seconds": "remaining",
+      "generation": {
+        "seed": 124
+      },
+      "starting_frame": {
+        "strategy": "generated"
+      },
+      "opening_composition": "A distant lighthouse framed by a rocky shore at dawn.",
+      "actions": [
+        {
+          "id": "waves",
+          "duration_seconds": "remaining",
+          "action": "Small waves wash over the rocks as the morning mist lifts."
+        }
+      ]
+    }
+  ]
+}

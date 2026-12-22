@@ -1,5 +1,13 @@
 # Verification record
 
+## Level 7.2 local verification
+
+The suite passed all 35 baseline cases and seven new cases. Synthetic 60-second MP3 and 600-second WAV projects produced 1,440 and 14,400 frames respectively at 24 FPS. Tests check packet timestamps, decoded soundtrack equality, fractional boundaries at 44.1 kHz, selective regeneration, interrupted execution, continuation, mouth isolation and a generated B-roll opening. GPU providers are mocked in the suite.
+
+A separate RTX 4090 test used an H3 guitar shot and an external song excerpt. WanGP rejected a 107-frame window and accepted 124. InfiniteTalk Single ran with GUV at 25 FPS on a 384-pixel square face crop. The initial memory profile exhausted GPU memory. Profile 5 completed two windows. The worker chose the unique 133-frame output over an 81-frame preview. The final 1024 by 576 MP4 contained 124 frames at 24 FPS, zero measured stream offset and drift, and an identical decoded 24-bit PCM checksum to the guide interval. The lossless composite changed no samples outside the mouth rectangle. A cached resume reproduced the MP4 checksum without inference.
+
+The mouth moves in the reviewed frames. Syllable matching, expressive quality, sustained head position and full-project visual continuity remain unverified. The full music video was planned only.
+
 ## Baseline audit
 
 The prior repository had a reconstructed generation baseline, a later checkpoint and a finishing implementation. Its older incomplete report predates the later tested implementation. The clean source tree was checkpointed separately, tagged and archived with its Git history. Private runtime folders were copied outside this repository. The original 50 tests passed.

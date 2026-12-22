@@ -1,4 +1,4 @@
-"""Single-scene master validation and native audio assembly."""
+"""Master validation and frame-accurate clip assembly."""
 
 from fractions import Fraction
 
@@ -8,9 +8,7 @@ from video_factory.postprocessing.media import ff, probe
 def single(plan):
     units = plan["units"]
     if len(units) != 1 or units[0]["transition"] != "cut":
-        raise ValueError(
-            "Only one scene with a cut can be rendered. Episode assembly is pending."
-        )
+        raise ValueError("Expected one scene with a cut.")
     return units[0]
 
 
@@ -48,19 +46,25 @@ def join(folder, videos, clips):
     args = []
     filters = []
     streams = []
+    audio = clips[0]["native_audio"]
     for i, (video, clip) in enumerate(zip(videos, clips, strict=True)):
         args.extend(["-i", video])
         start = int(clip["previous_frame"])
         end = start + clip["keep_frames"]
         samples = 48000 // clip["settings"]["force_fps"]
-        filters.extend(
-            [
-                f"[{i}:v]trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,setsar=1[v{i}]",
-                f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=start_sample={start * samples}:end_sample={end * samples},asetpts=N/SR/TB[a{i}]",
-            ]
+        filters.append(
+            f"[{i}:v]trim=start_frame={start}:end_frame={end},setpts=PTS-STARTPTS,setsar=1[v{i}]"
         )
-        streams.append(f"[v{i}][a{i}]")
-    filters.append("".join(streams) + f"concat=n={len(clips)}:v=1:a=1[v][a]")
+        if audio:
+            filters.append(
+                f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=start_sample={start * samples}:end_sample={end * samples},asetpts=N/SR/TB[a{i}]"
+            )
+        streams.append(f"[v{i}]" + (f"[a{i}]" if audio else ""))
+    filters.append(
+        "".join(streams)
+        + f"concat=n={len(clips)}:v=1:a={int(audio)}[v]"
+        + ("[a]" if audio else "")
+    )
     return ff(
         folder / "joined.mov",
         *args,
@@ -68,14 +72,11 @@ def join(folder, videos, clips):
         ";".join(filters),
         "-map",
         "[v]",
-        "-map",
-        "[a]",
+        *(["-map", "[a]", "-c:a", "pcm_s16le"] if audio else ["-an"]),
         "-c:v",
         "libx264",
         "-crf",
         16,
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "pcm_s16le",
     )

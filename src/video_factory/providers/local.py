@@ -125,6 +125,15 @@ soundfile.write(sys.argv[2],a,m.sample_rate)""",
         if p.suffix.lower()
         in ((".mp4", ".mkv") if video else (".wav", ".flac", ".mp3", ".m4a", ".ogg"))
     ]
+    if video and model == "infinitetalk" and len(outputs) > 1:
+        # Sliding windows save cumulative previews. Accept only a unique full timeline.
+        from video_factory.postprocessing.media import probe
+
+        outputs = [
+            p
+            for p in outputs
+            if int(probe(p)[1].get("nb_frames", 0)) == settings["video_length"]
+        ]
     if len(outputs) != 1:
         raise RuntimeError(f"Expected one output in {folder}, got {outputs}")
     return outputs[0]

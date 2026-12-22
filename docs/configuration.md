@@ -4,17 +4,17 @@ Use UTF-8 JSON. [Schema v4](../schemas/scenario.v4.schema.json) defines fields a
 
 ## Project and scenes
 
-Set `version` to 4. Supply `title`, optional string-valued `metadata`, total `duration_seconds` up to 600 and a nonempty `scenes` array. Scene IDs must be unique. Durations are in seconds. Scene durations sum to the total and action durations sum to their scene. Set `transition` to `cut` for execution. `fade`, `dissolve` and `previous_frame` are planning metadata for future assembly.
+Set `version` to 4. Supply `title`, optional string-valued `metadata`, total `duration_seconds` up to 600 and a nonempty `scenes` array. Scene IDs must be unique. Durations are in seconds. Scene durations sum to the total and action durations sum to their scene. Only hard cuts are supported. By default each scene starts independently. Set `previous_frame` to true to replace the declared starting strategy with the previous scene's last frame. It cannot be used on the first scene. The shared frame is discarded from the new clip. Use `cast` to select character IDs for a scene. An empty array leaves character bindings out of B-roll.
 
-Map `assets` IDs to paths relative to the scenario. Supply ordered scene `references` with `asset`, `role` and `description`. Roles are `character`, `environment`, `prop` and `other`. Use a prop for a product. Bind `characters` by ID to `appearance` or `reference_assets`. Include the bound images as character references in every generated scene. Original images can be linked from multiple episode files.
+Map `assets` IDs to paths relative to the scenario. Supply ordered scene `references` with `asset`, `role` and `description`. Roles are `character`, `environment`, `prop` and `other`. Use a prop for a product. Bind `characters` by ID to `appearance` or `reference_assets`. Include the bound images of each selected character as character references. Original images can be linked from multiple episode files.
 
-An H3 scene needs `starting_frame` and `actions`. A `provided` start names an asset. `reference_only` omits the start and needs references. `generated` uses a Qwen opening, references and `opening_composition`. A start occupies picture 1. Otherwise references begin at picture 1. Each action needs `id`, `action` and `duration_seconds`. Add `actors`, `camera`, `lighting`, `emotion`, `initial_state` or `final_state`. Scene `props` supplies initial values. Action `transitions` must match each object's current `from` value before assigning `to`. Use `continuity` for string descriptions of clothing, placement and world state.
+An H3 scene needs `starting_frame` and `actions`. A `provided` start names an asset. `reference_only` omits the start and needs references. `generated` uses Qwen with `opening_composition` and optional references. A start occupies picture 1. Otherwise references begin at picture 1. Each action needs `id`, `action` and `duration_seconds`. Add `actors`, `camera`, `lighting`, `emotion`, `initial_state` or `final_state`. Scene `props` supplies initial values. Action `transitions` must match each object's current `from` value before assigning `to`. Use `continuity` for string descriptions of clothing, placement and world state.
 
 ## Generation
 
 Precedence from lowest to highest is [H3 defaults](../configs/h3.json), root `generation`, a named root `presets` entry selected by scene `preset`, then scene `generation`. Supply an integer `seed`. Defaults are WanGP H3 Ref2VA PDD, continuous, 1024 by 576, 24 FPS, eight steps, native sound and overlap 18. `aspect_ratio` must agree with the dimensions. Frame count is derived from exact duration unless explicitly supplied. A continuous window covers all frames.
 
-Use `20.041666666666668` seconds for 481 frames. The current adapter limits requests to 107 through 737 frames of the form 5 + 17k. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
+Use `20.041666666666668` seconds for 481 frames. Episode requests are padded to valid H3 windows of 124 through 737 frames of the form 5 + 17k and trimmed after generation. A legacy single 107-frame request can still be planned, but the tested provider rejects that window. Longer scenes use automatic subdivision with a shared frame and a default 481-frame window. Leave `frame_count` and `window_frames` unset for mixed scene lengths unless you need explicit control. An explicit frame count must equal the retained timeline length. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
 
 ## Sound and export
 
@@ -23,6 +23,27 @@ Use `20.041666666666668` seconds for 481 frames. The current adapter limits requ
 - `finish.music` accepts enabled file playback or a WanGP ACE-Step model with prompt, seed, duration and instrumental choice. `finish.effects` supports timed files or MMAudio prompts on ambient and effects buses. `finish.mix` sets gains, music ducking under external speech and optional LUFS normalization.
 - `finish.output` supports width and height, fps, interpolation, `seedvr2` with seed for 2x output, overlays, timed dialogue SRT and burn-in. Configure an environment font for drawn text. Video is copied when no visual filter or encoding option is requested. Re-encoding defaults to libx264, CRF 18 and medium. Mixed sound uses AAC at 192k by default.
 - `finish.qa` controls cut, freeze and silence thresholds and allowed silence intervals. The separate semantic inspector remains archived.
+
+## Master audio and singing
+
+See [the music scenario](../examples/music-video.json). Use `soundtrack.file` for a mono or stereo WAV or MP3. Omitting the project duration uses the decoded track through its last sample. Optional `soundtrack.start_seconds` and a numeric project duration select an excerpt for testing. Use `"duration_seconds": "remaining"` on the last scene or last action to fill its parent. Inputs over 600 seconds need an explicit shorter selection.
+
+The project frame rate defaults to 24. Supply both generation dimensions for a fixed canvas, otherwise the first finished scene determines its size. Different aspect ratios are letterboxed. The planner rounds cumulative endpoints once, so cuts cannot accumulate rounding errors. A track can end between frames. The video ends at the nearest frame and the soundtrack keeps its exact sample count.
+
+Master mode mutes all scene audio. Omit scene finishing dialogue, effects, music and other lip modes. The final MP4 carries ALAC at the original sample rate using decoded 24-bit PCM. This preserves the song without time stretching or regenerating vocals. It can quantize higher precision sources. Use an ALAC-capable player. Without a master, scene mixes and silent gaps are joined and encoded as AAC.
+
+### Single stationary singer
+
+Use one visible, front-facing singer with a fixed camera, a consistent supplied starting image and minimal head movement. Add `singing` only on performance scenes. Omission disables it. Set the following values in source pixels before assembly.
+
+| Field | Meaning |
+|---|---|
+| `face` | Square context as [left, top, side], containing the face throughout |
+| `mouth` | [left, top, width, height] in full-frame coordinates, inside the context |
+| `prompt`, `seed` | InfiniteTalk direction and reproducible seed |
+| `resolution`, `steps`, `strength`, `memory_profile` | Optional square guide size, inference steps, video denoising and WanGP memory profile. Defaults are 384, 30, 0.65 and 5 |
+
+Use even coordinates. Avoid occlusion, additional faces in the crop, resizing and camera movement. The video-guided Single worker receives a 25 fps face crop and the scene's own soundtrack interval. Only the feathered mouth patch is composited back. The generated soundtrack is discarded. This fixed region does not track motion. Check a short excerpt for head drift, tooth detail and syllable timing. Instrumental passages may also drive mouth movement. Use B-roll or omit singing for those passages.
 
 ## Migration
 

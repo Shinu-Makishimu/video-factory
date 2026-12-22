@@ -1,6 +1,6 @@
 # Video Factory
 
-Turn reference images and one JSON scenario into an MP4, or finish an existing clip independently. This alpha executes **one scene per run**. Planning supports multiple scenes up to 600 seconds total. H3 scenes over 737 frames are split into continuous clips using the configured window (default 481), the last retained frame and original references. Native audio is required for this path. Multi-scene assembly and selective episode repair are [next](ROADMAP.md).
+Render one JSON scenario into an MP4 with independent H3 scenes, optional last-frame continuation, frame-accurate hard cuts and a continuous MP3 or WAV soundtrack. Projects can run up to 600 seconds. Existing footage can be mixed with generated scenes. InfiniteTalk can animate one stationary singer in selected shots.
 
 ## Install
 
@@ -41,6 +41,18 @@ video-factory render examples/short.json
 
 `doctor` checks local prerequisites and the MCP tools. `validate` and `plan` work offline. Live model validation runs immediately before submission. See the [verification record](docs/verification.md) for test limits.
 
+## Music videos
+
+Copy [the example](examples/music-video.json) to `private/music-video.json`. Place your soundtrack and singer reference beside it. Edit the filenames, timing, framing, mouth coordinates and direction in JSON. The example expects a song longer than eight seconds. See [master audio and singing](docs/configuration.md#master-audio-and-singing) for the static-camera requirements and output codec.
+
+```sh
+video-factory validate private/music-video.json
+video-factory doctor private/music-video.json
+video-factory render private/music-video.json
+```
+
+The last command generates the scenes, extracts performance guides, applies mouth patches and exports one continuous soundtrack. Review the final MP4, scene receipts and QA before delivery.
+
 ## Run management
 
 ```sh
@@ -50,9 +62,9 @@ video-factory rerender RUN_ID --scene pier
 video-factory migrate old.json private/new.json
 ```
 
-Replace RUN_ID with the 32-character identifier. Resume requires unchanged scenario and assets. Rerender makes a fresh run for the single scene. Migration creates a new file. Validate it before rendering.
+Replace RUN_ID with the 32-character identifier. Resume requires unchanged scenario and assets. Rerender creates a new run and regenerates the selected scene. Independent cached scenes are reused. A changed boundary frame invalidates a dependent continuation. For prompt or seed changes, edit the scenario and start a new render. Migration creates a new file. Validate it before rendering.
 
-[Configuration](docs/configuration.md) ? [Architecture](ARCHITECTURE.md) ? [Troubleshooting](docs/troubleshooting.md) ? [Dependency review](docs/dependencies.md)
+[Configuration](docs/configuration.md) | [Architecture](ARCHITECTURE.md) | [Troubleshooting](docs/troubleshooting.md) | [Dependency review](docs/dependencies.md)
 
 ## Develop
 

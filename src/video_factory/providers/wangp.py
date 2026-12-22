@@ -87,9 +87,10 @@ class WanGP:
                 return target
         else:
             if kind == "image":
-                template = self.call("wangp_templates", **PROFILE["opening"])[
-                    "settings"
-                ]
+                opening = dict(PROFILE["opening"])
+                if not settings.get("image_refs"):
+                    opening["task"] = "gen_image"
+                template = self.call("wangp_templates", **opening)["settings"]
                 settings = {**template, **settings}
             settings["image_refs"] = [self.stage(x) for x in settings["image_refs"]]
             if settings.get("image_start"):

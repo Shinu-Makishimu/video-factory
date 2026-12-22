@@ -12,15 +12,36 @@ def compile_clips(scene, assets, g):
     fps = g["fps"]
     exact = scene["duration_seconds"] * fps
     total = round(exact)
-    if total <= MAX_FRAMES:
-        return [compile_request(scene, assets, g)]
+    continued = scene.get("previous_frame", False)
+    if continued:
+        scene = dict(scene, starting_frame={"strategy": "continuation"})
+    if total <= MAX_FRAMES - int(continued):
+        if (
+            not continued
+            and (total >= 124 or total == 107 and not scene.get("_episode"))
+            and (total - 5) % 17 == 0
+        ):
+            return [compile_request(scene, assets, g)]
+        if (
+            abs(total - exact) > 1e-7
+            or g.get("frame_count", total) != total
+            or total < 1
+        ):
+            raise ValueError("Invalid scene frame count")
+        padded = max(124, 5 + 17 * ((total + int(continued) - 5 + 16) // 17))
+        settings = dict(g, frame_count=padded)
+        if settings["mode"] == "continuous":
+            settings.setdefault("window_frames", padded)
+        clip = compile_request(
+            dict(scene, duration_seconds=padded / fps), assets, settings
+        )
+        clip.update(previous_frame=continued, keep_frames=total)
+        return [clip]
     if abs(total - exact) > 1e-7 or g.get("frame_count", total) != total:
         raise ValueError("Timeline duration and total frame count must agree")
     window = g.get("window_frames", 481)
-    if (window - 5) % 17 or g["mode"] == "segmented" or not g["native_audio"]:
-        raise ValueError(
-            "Long H3 scenes need native audio and a valid continuous or sliding window"
-        )
+    if (window - 5) % 17 or g["mode"] == "segmented" or window < 124:
+        raise ValueError("Long H3 scenes need a valid continuous or sliding window")
     # Reserve a frame for the shared boundary. Slice actions in scene time,
     # then rebase each prompt to its own zero-based clock.
     clips = []
@@ -55,7 +76,7 @@ def compile_clips(scene, assets, g):
             seed=g["seed"] + len(clips),
         )
         clip = compile_request(part, assets, settings)
-        clip.update(keep_frames=stop - start, previous_frame=bool(start))
+        clip.update(keep_frames=stop - start, previous_frame=bool(start or continued))
         if start:
             clip["settings"]["prompt"] = (
                 f"Continue from <Picture 1> at scene time {start / fps:g} seconds. Times below are local. "
@@ -101,7 +122,7 @@ def compile_request(scene, assets, g):
     start = scene["starting_frame"]
     strategy = start["strategy"]
     refs = [assets[r["asset"]] for r in scene["references"]]
-    if strategy in ("reference_only", "generated") and not refs:
+    if strategy == "reference_only" and not refs:
         raise ValueError("References required without a supplied start")
     if g["mode"] == "sliding_window":
         overlap = g["window_overlap"]
@@ -123,7 +144,7 @@ def compile_request(scene, assets, g):
         ]
         opening = dict(
             resolution=resolution,
-            video_prompt_type="I",
+            video_prompt_type="I" if refs else "",
             repeat_generation=1,
             seed=g["seed"],
             image_refs=refs,

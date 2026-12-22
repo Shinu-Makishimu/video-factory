@@ -4,9 +4,13 @@ import os
 import re
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 
 from video_factory import assembly, postprocessing
+from video_factory.assembly.episode import assemble
+from video_factory.audio.master import interval
 from video_factory.planner import plan
+from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider
 from video_factory.providers.local import verify_workers
 from video_factory.providers.wangp import WanGP
@@ -37,11 +41,11 @@ def errors(exc):
 
 
 def generate_scene(provider, unit, folder):
-    if not unit.get("continuations"):
+    if "keep_frames" not in unit["request"]:
         raw = provider.generate(unit["request"], folder)
         assembly.validate_master(raw, unit["request"])
         return raw
-    clips = [unit["request"], *unit["continuations"]]
+    clips = [unit["request"], *unit.get("continuations", [])]
     videos = []
     cache = postprocessing.Cache(folder / "stages")
     for i, clip in enumerate(clips):
@@ -67,48 +71,147 @@ def generate_scene(provider, unit, folder):
     expected = dict(
         clips[0]["settings"], video_length=sum(c["keep_frames"] for c in clips)
     )
-    assembly.validate_master(joined, dict(settings=expected, native_audio=True))
+    assembly.validate_master(
+        joined, dict(settings=expected, native_audio=clips[0]["native_audio"])
+    )
     return joined
+
+
+def episode(snapshot, folder, provider, state, log):
+    cache = postprocessing.Cache(folder / "stages")
+    shared = postprocessing.Cache(folder.parent / "scene-cache" / "stages")
+    outputs = []
+    state["scenes"] = []
+    for unit in snapshot["units"]:
+        state["scene"] = unit["id"]
+        write(log, state)
+        finish = dict(unit["finish"])
+        request = unit["request"]
+        if request:
+            if unit["previous_frame"]:
+                previous = outputs[-1]
+                index = int(postprocessing.media.probe(previous)[1]["nb_frames"]) - 1
+                frame = shared.stage(
+                    "boundary",
+                    [digest(previous), index],
+                    lambda tmp: assembly.last_frame(tmp, previous, index),
+                )
+                request = dict(
+                    request, settings=dict(request["settings"], image_start=str(frame))
+                )
+            refs = request["settings"]["image_refs"] + [
+                request["settings"]["image_start"]
+            ]
+            identity = [
+                unit["id"],
+                request,
+                unit.get("continuations"),
+                [digest(p) for p in refs if p],
+                cache.version,
+                cache.versions,
+                environment().get("overrides", ""),
+                snapshot.get("variants", {}).get(unit["id"]),
+            ]
+            key = postprocessing.fingerprint(identity)
+            work = folder.parent / "scene-cache" / key
+            work.mkdir(parents=True, exist_ok=True)
+            receipt = work / "master.json"
+            if receipt.exists():
+                saved = read(receipt)
+                raw = Path(saved["path"])
+                if digest(raw) != saved["sha256"]:
+                    raise ValueError("Changed scene master")
+            else:
+                raw = generate_scene(provider, dict(unit, request=request), work)
+                write(receipt, dict(path=str(raw), sha256=digest(raw)))
+            finish["source"] = str(raw)
+        variant = snapshot.get("variants", {}).get(unit["id"])
+        scope = postprocessing.fingerprint(
+            [snapshot["source"], unit["id"], finish, variant]
+        )
+        scene_root = folder.parent / "scene-cache" / scope
+        scene_root.mkdir(parents=True, exist_ok=True)
+        result = postprocessing.run(
+            snapshot["source"], scene_root / "stages", document=finish
+        )
+        src = Path(result["final"])
+        if "soundtrack" in snapshot:
+            audio = Path(snapshot["soundtrack"]["path"])
+            samples = unit["samples"]
+            local = postprocessing.Cache(scene_root / "singing")
+            wav = local.stage(
+                "interval", [audio, samples], lambda tmp: interval(tmp, audio, *samples)
+            )
+            result["interval"] = str(wav)
+        if lip := unit.get("singing"):
+            src = local.stage(
+                "singing",
+                [digest(src), wav, lip],
+                lambda tmp: perform(tmp, src, wav, lip),
+            )
+            result["performance"] = str(src)
+        outputs.append(src)
+        state["scenes"].append(
+            dict(id=unit["id"], master=finish.get("source"), **result)
+        )
+        write(log, state)
+    return assemble(cache, shared, snapshot, outputs)
 
 
 def execute(path=None, run_id=None, scene=None, provider: Provider | None = None):
     config = environment()
     root = config["runs"]
     with exclusive(config.get("lock", root / "factory.lock")):
+        variants = {}
         if run_id:
             if not re.fullmatch("[a-f0-9]{32}", run_id):
                 raise ValueError("Invalid run ID")
             folder = root / run_id
             snapshot = read(folder / "plan.json")
             path = snapshot["source"]
+            variants = snapshot.pop("variants", {})
             if plan(path) != snapshot:
                 raise ValueError("Inputs changed. Start a new render.")
             if scene:
-                if assembly.single(snapshot)["id"] != scene:
+                if scene not in {u["id"] for u in snapshot["units"]}:
                     raise ValueError("Unknown scene")
+                variants[scene] = uuid.uuid4().hex
                 run_id = None
-        if not run_id:
+        else:
             snapshot = plan(path)
-            assembly.single(snapshot)
+        if variants:
+            snapshot["variants"] = variants
+        if not run_id:
             run_id = uuid.uuid4().hex
             folder = root / run_id
             folder.mkdir(parents=True)
             write(folder / "plan.json", snapshot)
-        unit = assembly.single(snapshot)
+        unit = snapshot["units"][0]
         state = dict(run_id=run_id, scene=unit["id"], status="running")
         log = folder / "status.json"
         write(log, state)
         try:
-            verify_workers(config, unit["models"])
-            finish = dict(unit["finish"])
-            if unit["request"]:
-                raw = generate_scene(provider or WanGP(config), unit, folder)
-                finish["source"] = str(raw)
-                state.update(master=str(raw), sha256=digest(raw))
-                write(log, state)
-            result = postprocessing.run(path, folder / "stages", document=finish)
+            for item in snapshot["units"]:
+                verify_workers(config, item["models"])
+            if "fps" in snapshot:
+                result = episode(
+                    snapshot, folder, provider or WanGP(config), state, log
+                )
+                if any(digest(p) != h for p, h in snapshot["files"].items()):
+                    raise ValueError("Input checksum changed during render")
+            else:
+                finish = dict(unit["finish"])
+                if unit["request"]:
+                    raw = generate_scene(provider or WanGP(config), unit, folder)
+                    finish["source"] = str(raw)
+                    state.update(master=str(raw), sha256=digest(raw))
+                    write(log, state)
+                result = postprocessing.run(path, folder / "stages", document=finish)
             qa = read(result["qa"])
-            if abs(qa["seconds"] - unit["duration_seconds"]) > 1 / qa["fps"] + 0.002:
+            if (
+                abs(qa["seconds"] - snapshot["duration_seconds"])
+                > 1 / qa["fps"] + 0.002
+            ):
                 raise ValueError("Export duration mismatch")
             state.update(status="completed", warnings=qa["flags"], **result)
         except Exception as exc:
