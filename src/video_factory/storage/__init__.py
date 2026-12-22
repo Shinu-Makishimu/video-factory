@@ -1,0 +1,58 @@
+"""UTF-8 configuration and atomic local checkpoints."""
+
+import hashlib
+import json
+import os
+import uuid
+from pathlib import Path
+
+
+def read(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise ValueError(f"Cannot read {path}") from exc
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(uuid.uuid4().hex + ".tmp")
+    tmp.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf8"
+    )
+    tmp.replace(path)
+
+
+def digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def environment():
+    path = Path(os.getenv("VIDEO_FACTORY_CONFIG", "factory.local.json")).resolve()
+    config = (
+        read(path) if path.is_file() or "VIDEO_FACTORY_CONFIG" in os.environ else {}
+    )
+    paths = {
+        "outputs",
+        "runs",
+        "lock",
+        "wan",
+        "python",
+        "weights",
+        "voice_home",
+        "voice_python",
+        "font",
+    }
+    unknown = set(config) - paths - {"endpoint", "installed", "revision", "overrides"}
+    if unknown:
+        raise ValueError(f"Unknown environment settings {unknown}")
+    config.setdefault("runs", "runs")
+    for key in paths & config.keys():
+        config[key] = (path.parent / config[key]).resolve()
+    return config
+
+
+PACKAGE = Path(__file__).resolve().parents[1]
+DATA = PACKAGE if (PACKAGE / "schemas").exists() else PACKAGE.parents[1]

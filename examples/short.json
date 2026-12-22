@@ -1,0 +1,16 @@
+{
+  "version": 4,
+  "title": "Last ferry",
+  "duration_seconds": 20.041666666666668,
+  "assets": {"pier": "pier.png"},
+  "characters": {"guide": {"appearance": "A ferryman in a yellow jacket"}},
+  "presets": {"wide": {"aspect_ratio": "16:9", "seed": 3301}},
+  "scenes": [{
+    "id": "pier",
+    "preset": "wide",
+    "duration_seconds": 20.041666666666668,
+    "starting_frame": {"strategy": "provided", "asset": "pier"},
+    "actions": [{"id": "wave", "actors": ["guide"], "duration_seconds": 20.041666666666668, "action": "The ferryman waves and steps onto the boat."}],
+    "dialogue": [{"speaker": "guide", "language": "English", "emotion": "warm", "text": "Last crossing for tonight."}]
+  }]
+}

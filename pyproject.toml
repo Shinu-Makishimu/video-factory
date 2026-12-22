@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "video-factory"
+version = "0.7.0a1"
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.20,<5","numpy>=1.26,<3","fonttools>=4.50,<5","pillow>=10,<14","mcp>=1.12,<2"]
+[project.optional-dependencies]
+dev = ["pytest>=8","ruff>=0.11"]
+[project.scripts]
+video-factory = "video_factory.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/video_factory"]
+[tool.hatch.build.targets.wheel.force-include]
+"schemas" = "video_factory/schemas"
+"configs/h3.json" = "video_factory/configs/h3.json"
+
+[tool.ruff]
+target-version = "py311"
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+[tool.ruff.lint]
+select = ['E4','E7','E9','F','I']
