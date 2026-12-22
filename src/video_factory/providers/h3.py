@@ -4,6 +4,67 @@ from video_factory.storage import DATA, read
 PROFILE = read(DATA / "configs/h3.json")
 
 
+MAX_FRAMES = 737
+
+
+def compile_clips(scene, assets, g):
+    """Keep short requests unchanged. Split oversized timelines into whole H3 windows."""
+    fps = g["fps"]
+    exact = scene["duration_seconds"] * fps
+    total = round(exact)
+    if total <= MAX_FRAMES:
+        return [compile_request(scene, assets, g)]
+    if abs(total - exact) > 1e-7 or g.get("frame_count", total) != total:
+        raise ValueError("Timeline duration and total frame count must agree")
+    window = g.get("window_frames", 481)
+    if (window - 5) % 17 or g["mode"] == "segmented" or not g["native_audio"]:
+        raise ValueError(
+            "Long H3 scenes need native audio and a valid continuous or sliding window"
+        )
+    # Reserve a frame for the shared boundary. Slice actions in scene time,
+    # then rebase each prompt to its own zero-based clock.
+    clips = []
+    states = dict(scene.get("props", {}))
+    for start in range(0, total, window - 1):
+        stop = min(total, start + window - 1)
+        part = dict(
+            scene, actions=[], props=states.copy(), duration_seconds=window / fps
+        )
+        if stop < total:
+            part.pop("ending_composition", None)
+        if start:
+            part.pop("opening_composition", None)
+            part["starting_frame"] = {"strategy": "continuation"}
+        elapsed = 0
+        for action in scene["actions"]:
+            end = elapsed + action["duration_seconds"]
+            duration = min(end, stop / fps) - max(elapsed, start / fps)
+            if duration > 1e-8:
+                local = dict(action, duration_seconds=duration)
+                if end > stop / fps + 1e-8:
+                    local.pop("transitions", None)
+                for key, transition in local.get("transitions", {}).items():
+                    states[key] = transition["to"]
+                part["actions"].append(local)
+            elapsed = end
+        settings = dict(
+            g,
+            mode="continuous",
+            window_frames=window,
+            frame_count=window,
+            seed=g["seed"] + len(clips),
+        )
+        clip = compile_request(part, assets, settings)
+        clip.update(keep_frames=stop - start, previous_frame=bool(start))
+        if start:
+            clip["settings"]["prompt"] = (
+                f"Continue from <Picture 1> at scene time {start / fps:g} seconds. Times below are local. "
+                + clip["settings"]["prompt"]
+            )
+        clips.append(clip)
+    return clips
+
+
 def compile_request(scene, assets, g):
     fps = g["fps"]
     n = scene["duration_seconds"] * fps
@@ -27,7 +88,7 @@ def compile_request(scene, assets, g):
     if (
         abs(n - frames) > 1e-7
         or frames < 107
-        or frames > 737
+        or frames > MAX_FRAMES
         or (frames - 5) % 17
         or (window - 5) % 17
         or window > 737
@@ -40,7 +101,7 @@ def compile_request(scene, assets, g):
     start = scene["starting_frame"]
     strategy = start["strategy"]
     refs = [assets[r["asset"]] for r in scene["references"]]
-    if strategy != "provided" and not refs:
+    if strategy in ("reference_only", "generated") and not refs:
         raise ValueError("References required without a supplied start")
     if g["mode"] == "sliding_window":
         overlap = g["window_overlap"]

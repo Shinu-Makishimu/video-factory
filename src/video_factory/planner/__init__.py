@@ -6,7 +6,7 @@ from PIL import Image
 
 from video_factory import postprocessing
 from video_factory.configuration import check
-from video_factory.providers.h3 import PROFILE, compile_request
+from video_factory.providers.h3 import PROFILE, compile_clips
 from video_factory.storage import digest, read
 
 
@@ -71,7 +71,8 @@ def unit(doc, scene, path, assets, files):
         scene.setdefault("references", [])
         scene["characters"] = doc.get("characters", {})
         validate_actions(scene)
-        request = compile_request(scene, assets, g)
+        clips = compile_clips(scene, assets, g)
+        request = clips[0]
         settings = request["settings"]
         for filename in settings["image_refs"] + [settings["image_start"]]:
             if filename:
@@ -96,6 +97,7 @@ def unit(doc, scene, path, assets, files):
         id=scene["id"],
         duration_seconds=duration,
         request=request,
+        **({"continuations": clips[1:]} if request and len(clips) > 1 else {}),
         finish=finish,
         previous_frame=scene.get("previous_frame", False),
         transition=scene.get("transition", "cut"),

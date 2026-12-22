@@ -36,6 +36,41 @@ def errors(exc):
     return [str(exc) or type(exc).__name__, *(errors(parent) if parent else [])]
 
 
+def generate_scene(provider, unit, folder):
+    if not unit.get("continuations"):
+        raw = provider.generate(unit["request"], folder)
+        assembly.validate_master(raw, unit["request"])
+        return raw
+    clips = [unit["request"], *unit["continuations"]]
+    videos = []
+    cache = postprocessing.Cache(folder / "stages")
+    for i, clip in enumerate(clips):
+        dest = folder / f"clip-{i + 1:03d}"
+        dest.mkdir(exist_ok=True)
+        if i:
+            video = videos[-1]
+            index = (
+                clips[i - 1]["keep_frames"] - 1 + int(clips[i - 1]["previous_frame"])
+            )
+            frame = cache.stage(
+                "boundary",
+                [video, index],
+                lambda tmp: assembly.last_frame(tmp, video, index),
+            )
+            clip = dict(clip, settings=dict(clip["settings"], image_start=str(frame)))
+        raw = provider.generate(clip, dest)
+        assembly.validate_master(raw, clip)
+        videos.append(raw)
+    joined = cache.stage(
+        "assembly", [videos, clips], lambda tmp: assembly.join(tmp, videos, clips)
+    )
+    expected = dict(
+        clips[0]["settings"], video_length=sum(c["keep_frames"] for c in clips)
+    )
+    assembly.validate_master(joined, dict(settings=expected, native_audio=True))
+    return joined
+
+
 def execute(path=None, run_id=None, scene=None, provider: Provider | None = None):
     config = environment()
     root = config["runs"]
@@ -67,8 +102,7 @@ def execute(path=None, run_id=None, scene=None, provider: Provider | None = None
             verify_workers(config, unit["models"])
             finish = dict(unit["finish"])
             if unit["request"]:
-                raw = (provider or WanGP(config)).generate(unit["request"], folder)
-                assembly.validate_master(raw, unit["request"])
+                raw = generate_scene(provider or WanGP(config), unit, folder)
                 finish["source"] = str(raw)
                 state.update(master=str(raw), sha256=digest(raw))
                 write(log, state)

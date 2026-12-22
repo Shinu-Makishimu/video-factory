@@ -1,6 +1,6 @@
 # Video Factory
 
-Turn reference images and one JSON scenario into an MP4, or finish an existing clip independently. This alpha executes **one scene per run**. Planning supports multiple scenes up to 600 seconds total. Assembly and selective episode repair are [next](ROADMAP.md).
+Turn reference images and one JSON scenario into an MP4, or finish an existing clip independently. This alpha executes **one scene per run**. Planning supports multiple scenes up to 600 seconds total. H3 scenes over 737 frames are split into continuous clips using the configured window (default 481), the last retained frame and original references. Native audio is required for this path. Multi-scene assembly and selective episode repair are [next](ROADMAP.md).
 
 ## Install
 
