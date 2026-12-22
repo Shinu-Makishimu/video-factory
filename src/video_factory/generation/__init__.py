@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from video_factory import assembly, postprocessing
 from video_factory.planner import plan
 from video_factory.providers import Provider
+from video_factory.providers.local import verify_workers
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import digest, environment, read, write
 
@@ -63,6 +64,7 @@ def execute(path=None, run_id=None, scene=None, provider: Provider | None = None
         log = folder / "status.json"
         write(log, state)
         try:
+            verify_workers(config, unit["models"])
             finish = dict(unit["finish"])
             if unit["request"]:
                 raw = (provider or WanGP(config)).generate(unit["request"], folder)

@@ -13,6 +13,7 @@ from video_factory.configuration import check
 from video_factory.configuration.migrate import migrate
 from video_factory.generation import errors, execute
 from video_factory.planner import plan
+from video_factory.providers.local import verify_workers
 from video_factory.providers.wangp import PROFILE, missing_weights, rpc
 from video_factory.storage import environment, read
 
@@ -68,7 +69,20 @@ def doctor(path):
     result["missing_weights"] = missing_weights(config)
     result["declared_installed"] = config.get("installed", [])
     if path:
-        probe("scenario", lambda: len(plan(path)["units"]))
+
+        def scenario():
+            units = plan(path)["units"]
+            for item in units:
+                verify_workers(config, item["models"])
+                if (
+                    item["request"]
+                    and item["request"]["opening"]
+                    and "qwen_image" not in config.get("installed", [])
+                ):
+                    raise ValueError("Check Qwen Image weights and declare qwen_image")
+            return len(units)
+
+        probe("scenario", scenario)
     result["ready"] = (
         not any(isinstance(x, dict) and "errors" in x for x in result.values())
         and not result["missing_weights"]

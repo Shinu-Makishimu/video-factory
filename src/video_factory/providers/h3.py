@@ -27,12 +27,13 @@ def compile_request(scene, assets, g):
     if (
         abs(n - frames) > 1e-7
         or frames < 107
+        or frames > 737
         or (frames - 5) % 17
         or (window - 5) % 17
         or window > 737
     ):
         raise ValueError(
-            "H3 needs exact frame timing, 107 or more frames, 5 + 17k frames and windows up to 737. Try 481/24 seconds."
+            "H3 needs exact frame timing, 107 to 737 total frames in this adapter, 5 + 17k frames and windows up to 737. Try 481/24 seconds."
         )
     if g["mode"] == "continuous" and frames != window:
         raise ValueError("Continuous mode requires one full window")
@@ -114,6 +115,8 @@ def preflight(report, settings, mode):
         "model_type",
         "resolution",
         "force_fps",
+        "num_inference_steps",
+        "seed",
         "video_length",
         "sliding_window_size",
         "video_prompt_type",

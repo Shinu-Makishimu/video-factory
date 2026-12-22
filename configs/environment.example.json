@@ -1,0 +1,9 @@
+{
+  "runs": "runs",
+  "endpoint": "http://127.0.0.1:8000/mcp",
+  "outputs": "../shared/outputs",
+  "lock": "../shared/orchestrator.lock",
+  "wan": "../WanGP",
+  "installed": [],
+  "overrides": "memory_profile=1"
+}

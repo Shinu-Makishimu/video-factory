@@ -80,6 +80,9 @@ def migrate(source, target):
     generation = doc.pop("generation")
     duration = generation.pop("duration_seconds")
     post = doc.pop("post_processing")
+    if version == 3:
+        # The old finisher discarded native tracks unless explicitly enabled.
+        finish.setdefault("mix", {}).setdefault("native", 0)
     if version == 2:
         sound = post["soundtrack"]
         finish["mix"] = {"native": int(sound["mode"] == "native")}

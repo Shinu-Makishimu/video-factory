@@ -34,6 +34,18 @@ def environment():
     config = (
         read(path) if path.is_file() or "VIDEO_FACTORY_CONFIG" in os.environ else {}
     )
+    if not isinstance(config, dict):
+        raise ValueError("Expected a JSON environment object")
+    if not isinstance(config.get("installed", []), list) or not all(
+        isinstance(v, str) for v in config.get("installed", [])
+    ):
+        raise ValueError("installed must be an array of model names")
+    if "endpoint" in config:
+        from urllib.parse import urlparse
+
+        url = urlparse(config["endpoint"])
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise ValueError("Expected HTTP(S) MCP endpoint")
     paths = {
         "outputs",
         "runs",
@@ -50,6 +62,8 @@ def environment():
         raise ValueError(f"Unknown environment settings {unknown}")
     config.setdefault("runs", "runs")
     for key in paths & config.keys():
+        if not isinstance(config[key], str) or not config[key].strip():
+            raise ValueError(f"Expected a path for {key}")
         config[key] = (path.parent / config[key]).resolve()
     return config
 

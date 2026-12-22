@@ -88,10 +88,11 @@ def unit(doc, scene, path, assets, files):
     ):
         if event["end"] > duration + 0.001:
             raise ValueError("Event exceeds scene duration")
-    postprocessing.run(
+    models = postprocessing.run(
         path, document=finish, validate=True, pending=request is not None, files=files
     )
     return dict(
+        models=models,
         id=scene["id"],
         duration_seconds=duration,
         request=request,

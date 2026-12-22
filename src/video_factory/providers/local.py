@@ -9,6 +9,31 @@ from pathlib import Path
 from video_factory.storage import environment, write
 
 
+def verify_workers(config, models):
+    if not models:
+        return
+    missing = set(models) - set(config.get("installed", []))
+    if missing:
+        raise ValueError(f"Verify weights and add to installed: {sorted(missing)}")
+    required = ["wan"]
+    if set(models) - {"vieneu"}:
+        required.append("python")
+    if "vieneu" in models:
+        required.extend(["voice_home", "voice_python"])
+    if set(models) & {"seedvr2", "mmaudio"}:
+        required.append("weights")
+    for name in required:
+        if name not in config or not config[name].exists():
+            raise ValueError(f"Configure existing {name} path")
+    for model in models:
+        if model in ("seedvr2", "mmaudio"):
+            directory = config["weights"] / (
+                "SeedVR2" if model == "seedvr2" else "mmaudio"
+            )
+            if not directory.is_dir() or not any(directory.iterdir()):
+                raise ValueError(f"Missing weights in {directory}")
+
+
 def job(folder, settings, video=False):
     config = environment()
     model = settings.get("provider") or settings["model_type"]

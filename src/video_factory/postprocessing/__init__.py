@@ -292,8 +292,30 @@ def run(
         o["font"] = environment().get("font")
         if not o["font"] or not o["font"].is_file():
             raise ValueError("Configure font for burn-in or overlays")
+        if files is not None:
+            files[str(o["font"])] = digest(o["font"])
     if validate:
-        return
+        models = {
+            r.get("provider") or r["model_type"]
+            for r in requests
+            if isinstance(r, dict)
+        }
+        if mode != "disabled":
+            models.add(
+                "infinitetalk_multi"
+                if mode == "native" and len(lip["speakers"]) == 2
+                else "infinitetalk"
+            )
+        if music.get("enabled") and music["provider"] != "file":
+            models.add(music["model"])
+        if "seedvr2" in o:
+            models.add("seedvr2")
+        for t in effects:
+            if t["provider"] == "mmaudio":
+                if t["end"] - t["start"] < 1:
+                    raise ValueError("MMAudio requires at least one second")
+                models.add("mmaudio")
+        return sorted(models)
     root = Path(root or environment()["runs"] / "finish").resolve()
     cache = Cache(root, redo)
     stage = cache.stage
