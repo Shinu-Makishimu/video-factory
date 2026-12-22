@@ -18,3 +18,4 @@ runs/
 private/
 *.local.*
 *.egg-info/
+.idea/
