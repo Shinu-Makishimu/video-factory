@@ -56,6 +56,7 @@ def environment():
         "voice_home",
         "voice_python",
         "font",
+        "ripple_calibration",
     }
     unknown = set(config) - paths - {"endpoint", "installed", "revision", "overrides"}
     if unknown:

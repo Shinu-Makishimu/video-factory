@@ -121,6 +121,26 @@ def patch(folder, src, wav, line, lip):
     start = line["start"]
     duration = line["end"] - start
     frames = max(33, 4 * ceil((duration * 25 - 1) / 4) + 1)
+    if "tracked_face" in line:
+        from .regions import tracked
+        from .singing import perform
+
+        side = 384
+        return tracked(
+            folder,
+            src,
+            line["tracked_face"],
+            line["roi"],
+            start,
+            line["end"],
+            side,
+            lambda guide: perform(
+                folder,
+                guide,
+                wav,
+                dict(lip, face=[0, 0, side], mouth=[0, 0, side, side], guide_only=True),
+            ),
+        )
     guide = media.ff(
         folder / "guide.mp4",
         "-ss",
@@ -240,6 +260,18 @@ def run(
             or lip["frames"] % 4 != 1
         ):
             raise ValueError("Invalid speaker map or frame count")
+    for line in lines:
+        if "tracked_face" in line:
+            x, y, w, h = line["tracked_face"]
+            if mode != "post" or "roi" not in line:
+                raise ValueError("Tracked face requires post ROI")
+            u, v, a, b = line["roi"]
+            if (
+                w != h
+                or min(a, b) < 2
+                or not (x <= u and y <= v and u + a <= x + w and v + b <= y + h)
+            ):
+                raise ValueError("Use square context around ROI")
     if mode == "post" and any("roi" not in t for t in lines):
         raise ValueError("Each speech interval requires ROI")
     if mode == "post":
@@ -434,4 +466,15 @@ def run(
             stages=cache.results,
         ),
     )
-    return dict(final=str(final), qa=str(report), manifest=str(manifest))
+    warnings = [
+        read(p)
+        for key, stage_data in cache.results.items()
+        if key.startswith("lip")
+        and (p := Path(stage_data["path"]).parent / "warning.json").exists()
+    ]
+    return dict(
+        final=str(final),
+        qa=str(report),
+        manifest=str(manifest),
+        **({"alignment": warnings} if warnings else {}),
+    )

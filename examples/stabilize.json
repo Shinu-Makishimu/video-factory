@@ -1,0 +1,17 @@
+{
+  "version": 4,
+  "title": "Inspect and stabilize",
+  "duration_seconds": 2,
+  "scenes": [{
+    "id": "sample",
+    "duration_seconds": 2,
+    "finish": {"source": "input.mp4"},
+    "visual": {
+      "policy": "failed",
+      "attempts": 1,
+      "thresholds": {"flicker": 8},
+      "lighting_changes": [[20, 25]],
+      "repairs": [{"kind": "colour", "start": 0, "end": 50, "strength": 0.75, "smoothing": 4}]
+    }
+  }]
+}

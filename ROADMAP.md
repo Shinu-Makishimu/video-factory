@@ -10,7 +10,13 @@ Implemented independent scene generation and reuse, selective regeneration, hard
 
 ## Next production checks
 
-- Evaluate phoneme timing and fixed mouth placement across longer performances. Explore tracking for moving faces.
+- Evaluate phoneme timing and fixed mouth placement across longer performances. Validate tracked contexts on moving faces.
 - Test multi-scene GPU recovery and identity consistency in a separately authorized long render.
 - Add transitions with explicit audio envelopes, versioned character libraries and bounded upscaling.
 - Verify clean installations and compatibility across supported platforms, review source provenance and licenses, then agree on a license before publication.
+
+## 7.3 Continuity and repair
+
+Delivered project state, frame-indexed observations, scene QA, tracked compositing, bounded repair selection, CPU colour stabilization and an experimental disabled Ripple path. See the verification record for model-specific coverage.
+
+Next evaluate MatAnyone drift, Depth Anything V2, calibrated Ripple and moving-singer landmark accuracy on real footage. Review false positives and rejected candidates with human reviewers. Tiled diffusion refinement, HDR, more upscalers and NAD decoder patching remain deferred.

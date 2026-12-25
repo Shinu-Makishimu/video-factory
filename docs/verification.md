@@ -26,3 +26,40 @@ The previous director depended on a frozen external JSON hash, an adjacent engin
 | Offline regression | Synthetic FFmpeg and mock tests cover configuration, migration, recovery, cache, QA and single-clip export | No long-form assembly or hosted CI result |
 
 The raw native master and a historical silent export are distinct artifacts. Use the raw master for audio-preservation tests. QA warnings remain advisory. A completed status records technical completion only.
+
+## Level 7.3 verification, 2026-12-25
+
+The pre-upgrade checkpoint d887d32 includes all seven prior tracked modifications. Its recovery bundle passed git bundle verify. Baseline pytest passed 60 tests and 13 subtests.
+
+| Layer | Evidence | Scope limit |
+|---|---|---|
+| Offline | 75 tests and 13 subtests, Ruff lint and formatting, schema checks, tracked tree audit | Local Windows environment |
+| Planning | Seven private fixtures covering three Two Bears stories, Metro, 40-second try-on, 23-scene music video and 17-scene Sir Bazhan. Canonical plan JSON hashes matched the 7.2 checkpoint for all seven | Planning only |
+| CPU | A 50-frame alternating grey clip fell from 28.0 to 8.29 on mean reversing channel change. Five protected frames were excluded from editing. Tests cover source retention, timing, PCM, moving masks and duplicate and lost targets | Synthetic, no perceptual claim |
+| Mock providers | H3 cache reuse across policy edits, both tracked InfiniteTalk routes, Ripple guide, offset and trim, MatAnyone-style mask sequence and raw depth normalization | No live inference for these paths |
+| Real GPU | RTX 4090, installed SAM 3.1, one local image, score 0.827957, box [117,98,277,656]. Repeated lookup reused the mask receipt | No temporal or landmark accuracy claim |
+| Unavailable | No local MatAnyone weights, Depth Anything V2 Large weights or Ripple LoRA found. No model downloads or installation edits | Live compatibility and offset calibration remain open |
+| Artistic | No production footage approved or rated | Review faces, lip placement, motion, colour and backgrounds on actual shots |
+
+### Reproduce the offline checks
+
+From a configured project checkout in PowerShell run
+
+```powershell
+.venv/Scripts/python.exe -m pytest -q
+.venv/Scripts/ruff.exe check .
+.venv/Scripts/ruff.exe format --check .
+.venv/Scripts/python.exe scripts/audit_tree.py
+git diff --check
+.venv/Scripts/python.exe -m video_factory validate examples/stabilize.json
+.venv/Scripts/python.exe -m video_factory plan examples/stabilize.json
+```
+
+The last two commands need examples/input.mp4 as described in the README. To reproduce the synthetic flicker fixture in an empty example folder use
+
+```powershell
+ffmpeg -n -v error -f lavfi -i "nullsrc=s=160x96:r=25:d=2,geq=lum='80+24*mod(N,2)':cb=128:cr=128" -c:v libx264 examples/input.mp4
+.venv/Scripts/python.exe -m video_factory render examples/stabilize.json
+```
+
+Private regression files and machine-specific inference logs are intentionally absent from the source archive.

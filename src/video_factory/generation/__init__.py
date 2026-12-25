@@ -10,6 +10,7 @@ from video_factory import assembly, postprocessing
 from video_factory.assembly.episode import assemble
 from video_factory.audio.master import interval
 from video_factory.planner import plan
+from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider
 from video_factory.providers.local import verify_workers
@@ -106,6 +107,7 @@ def episode(snapshot, folder, provider, state, log):
                 unit["id"],
                 request,
                 unit.get("continuations"),
+                *([unit["expected"]] if "expected" in unit else []),
                 [digest(p) for p in refs if p],
                 cache.version,
                 cache.versions,
@@ -150,6 +152,15 @@ def episode(snapshot, folder, provider, state, log):
                 lambda tmp: perform(tmp, src, wav, lip),
             )
             result["performance"] = str(src)
+            warning = src.parent / "warning.json"
+            if warning.exists():
+                result.setdefault("alignment", []).append(read(warning))
+        predecessor = (
+            outputs[-1]
+            if unit["previous_frame"] and not unit.get("expected", {}).get("changes")
+            else None
+        )
+        src = review(shared, unit, src, result, predecessor)
         outputs.append(src)
         state["scenes"].append(
             dict(id=unit["id"], master=finish.get("source"), **result)
@@ -197,8 +208,6 @@ def execute(path=None, run_id=None, scene=None, provider: Provider | None = None
                 result = episode(
                     snapshot, folder, provider or WanGP(config), state, log
                 )
-                if any(digest(p) != h for p, h in snapshot["files"].items()):
-                    raise ValueError("Input checksum changed during render")
             else:
                 finish = dict(unit["finish"])
                 if unit["request"]:
@@ -207,13 +216,32 @@ def execute(path=None, run_id=None, scene=None, provider: Provider | None = None
                     state.update(master=str(raw), sha256=digest(raw))
                     write(log, state)
                 result = postprocessing.run(path, folder / "stages", document=finish)
+                review(
+                    postprocessing.Cache(folder / "stages"),
+                    unit,
+                    Path(result["final"]),
+                    result,
+                )
+            if any(digest(p) != h for p, h in snapshot["files"].items()):
+                raise ValueError("Input checksum changed during render")
             qa = read(result["qa"])
             if (
                 abs(qa["seconds"] - snapshot["duration_seconds"])
                 > 1 / qa["fps"] + 0.002
             ):
                 raise ValueError("Export duration mismatch")
-            state.update(status="completed", warnings=qa["flags"], **result)
+            warnings = qa["flags"].copy()
+            for entry in state.get("scenes", [result]):
+                warnings.extend(entry.get("alignment", []))
+                warnings.extend(entry.get("findings", []))
+                if entry.get("unavailable"):
+                    warnings.append(
+                        dict(
+                            unavailable=entry["unavailable"],
+                            scene=entry.get("id", unit["id"]),
+                        )
+                    )
+            state.update(status="completed", warnings=warnings, **result)
         except Exception as exc:
             state.update(status="failed", errors=errors(exc))
             raise RuntimeError(f"Run {run_id} failed") from exc

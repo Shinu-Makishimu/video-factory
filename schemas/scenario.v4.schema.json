@@ -583,6 +583,15 @@
                       },
                       "minItems": 4,
                       "maxItems": 4
+                    },
+                    "tracked_face": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
                     }
                   },
                   "required": [
@@ -1243,8 +1252,266 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 5
+              },
+              "tracked": {
+                "type": "boolean"
               }
             }
+          },
+          "state": {
+            "type": "object",
+            "properties": {
+              "location": {
+                "type": "string",
+                "minLength": 1
+              },
+              "camera": {
+                "type": "string",
+                "minLength": 1
+              },
+              "wardrobe": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                }
+              },
+              "objects": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                }
+              },
+              "appearance": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "visual": {
+            "type": "object",
+            "properties": {
+              "static": {
+                "type": "boolean"
+              },
+              "depth": {
+                "type": "boolean"
+              },
+              "thresholds": {
+                "type": "object",
+                "properties": {
+                  "background": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "camera": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "colour": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "exposure": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "flicker": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "boundary": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "drift": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "appearance": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "box": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "frame": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "min_score": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
+                    },
+                    "matanyone": {
+                      "type": "boolean"
+                    },
+                    "appearance_asset": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id"
+                  ],
+                  "oneOf": [
+                    {
+                      "required": [
+                        "box"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "label"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "cuts": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true
+              },
+              "lighting_changes": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "policy": {
+                "enum": [
+                  "report",
+                  "regions",
+                  "failed"
+                ]
+              },
+              "attempts": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8
+              },
+              "repairs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "colour",
+                        "ripple"
+                      ]
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "box": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "reference": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "seed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "strength": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "smoothing": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 120
+                    },
+                    "model": {
+                      "const": "ltx2_25_22B_distilled"
+                    },
+                    "multiplier": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 2
+                    },
+                    "track": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "start",
+                    "end"
+                  ]
+                },
+                "maxItems": 8
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1269,6 +1536,132 @@
           "minimum": 0
         }
       }
+    },
+    "bible": {
+      "type": "object",
+      "properties": {
+        "locations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_assets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "description"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "objects": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_assets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "description"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "cameras": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "static": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "description"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "initial": {
+          "type": "object",
+          "properties": {
+            "location": {
+              "type": "string",
+              "minLength": 1
+            },
+            "camera": {
+              "type": "string",
+              "minLength": 1
+            },
+            "wardrobe": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "objects": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "appearance": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

@@ -1,0 +1,34 @@
+{
+  "version": 4,
+  "title": "Closing time",
+  "duration_seconds": 41,
+  "assets": {"keeper": "keeper.png", "shop": "shop.png", "key": "key.png"},
+  "characters": {"keeper": {"appearance": "Short grey hair", "reference_assets": ["keeper"]}},
+  "bible": {
+    "locations": {"shop": {"description": "Oak counter below green blinds", "reference_assets": ["shop"]}},
+    "objects": {"key": {"description": "Brass key", "reference_assets": ["key"]}},
+    "cameras": {"wide": {"description": "Locked wide shot, door at left", "static": true}},
+    "initial": {"location": "shop", "camera": "wide", "wardrobe": {"keeper": "blue apron"}, "objects": {"key": "on counter"}}
+  },
+  "generation": {"seed": 93, "native_audio": false},
+  "scenes": [
+    {
+      "id": "close",
+      "duration_seconds": 35,
+      "starting_frame": {"strategy": "reference_only"},
+      "actions": [
+        {"id": "take", "duration_seconds": 6, "actors": ["keeper"], "action": "The keeper picks up the key.", "transitions": {"key": {"from": "on counter", "to": "in hand"}}},
+        {"id": "walk", "duration_seconds": "remaining", "action": "The keeper checks the windows and walks to the door."}
+      ],
+      "visual": {"policy": "report", "thresholds": {"boundary": 28}}
+    },
+    {
+      "id": "lock",
+      "duration_seconds": "remaining",
+      "previous_frame": true,
+      "starting_frame": {"strategy": "reference_only"},
+      "actions": [{"id": "lock", "duration_seconds": "remaining", "action": "The keeper locks the door."}],
+      "visual": {"policy": "report"}
+    }
+  ]
+}

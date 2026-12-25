@@ -95,10 +95,34 @@ class WanGP:
             settings["image_refs"] = [self.stage(x) for x in settings["image_refs"]]
             if settings.get("image_start"):
                 settings["image_start"] = self.stage(settings["image_start"])
+            if mode == "ripple":
+                settings["video_guide"] = self.stage(settings["video_guide"])
             report = self.call("wangp_validate", settings=settings, detail="full")
             if not report.get("valid") or report.get("queue", {}).get("total_count", 0):
                 raise ValueError(f"WanGP refused or busy: {report}")
-            if kind == "video":
+            if mode == "ripple":
+                tasks = report.get("tasks", [])
+                if len(tasks) != 1:
+                    raise ValueError("Expected one Ripple task")
+                task = tasks[0]
+                for key, value in settings.items():
+                    if (
+                        key not in ("video_guide", "image_refs")
+                        and task.get("settings", {}).get(key) != value
+                    ):
+                        raise ValueError("Unverified Ripple setting " + key)
+                if (
+                    len(
+                        [
+                            x
+                            for x in task.get("inputs", [])
+                            if x.get("role") == "video_guide"
+                        ]
+                    )
+                    != 1
+                ):
+                    raise ValueError("Unresolved Ripple guide")
+            elif kind == "video":
                 preflight(report, settings, mode)
             record = dict(
                 status="submitted",

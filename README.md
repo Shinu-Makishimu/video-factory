@@ -1,6 +1,6 @@
 # Video Factory
 
-Render one JSON scenario into an MP4 with independent H3 scenes, optional last-frame continuation, frame-accurate hard cuts and a continuous MP3 or WAV soundtrack. Projects can run up to 600 seconds. Existing footage can be mixed with generated scenes. InfiniteTalk can animate one stationary singer in selected shots.
+Render one JSON scenario into an MP4 with independent H3 scenes, optional last-frame continuation, frame-accurate hard cuts and a continuous MP3 or WAV soundtrack. Projects can run up to 600 seconds. Existing footage can be mixed with generated scenes. InfiniteTalk can animate one singer with fixed or tracked context in selected shots.
 
 ## Install
 
@@ -69,3 +69,17 @@ Replace RUN_ID with the 32-character identifier. Resume requires unchanged scena
 ## Develop
 
 Run `python -m pytest -q`, `ruff check .`, `ruff format --check .` and `python scripts/audit_tree.py`. CI uses synthetic media and mocked inference. Keep local scenarios under `private/`. Plans, logs and manifests contain prompts and resolved paths. Review every staged file before sharing. No release license has been selected.
+
+## Level 7.3 continuity and repair
+
+Use [continuity.json](examples/continuity.json) with your own keeper, shop and key PNGs. The second scene inherits the first scene's final prop state. The CLI still accepts v4 and uses the same render and resume commands. Read [configuration](docs/configuration.md) for tracks, thresholds and repair policies.
+
+For a CPU run, use the 50-frame input from the example above, then run
+
+```powershell
+video-factory validate examples/stabilize.json
+video-factory plan examples/stabilize.json
+video-factory render examples/stabilize.json
+```
+
+Inspect the returned visual_qa, repairs and selected fields per scene. An empty repairs list can mean no matching failure. Always check unavailable and unverified before drawing conclusions. Optional inference needs separately installed [providers](docs/provider.md). [Verification](docs/verification.md) distinguishes synthetic tests, local GPU evidence and manual review.

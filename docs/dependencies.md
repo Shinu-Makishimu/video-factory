@@ -9,6 +9,7 @@ This inventory records installed package metadata from the Windows test environm
 | Pillow | 13.0.0 | MIT-CMU |
 | fonttools | 4.69.1 | MIT |
 | NumPy | 2.4.6 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| opencv-python-headless | 5.1.0.95 | Apache 2.0, inspect bundled library notices |
 | Hatchling, pytest, Ruff | build and test tools | MIT |
 
 The client uses the MCP 1.x transport. The 2.x import differs, so the major version is bounded. Inspect the actual resolved wheels and their included notices for each release platform. The built application wheel contained the project modules, schemas, profile and packaging metadata only.

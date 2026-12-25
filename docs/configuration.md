@@ -48,3 +48,32 @@ Use even coordinates. Avoid occlusion, additional faces in the crop, resizing an
 ## Migration
 
 Run `video-factory migrate old.json private/new.json` and validate the result. V2 maps to one scene. V3 embeds the linked generation document and voice profiles and retains the v3 finishing policy, which used the raw single-shot master. Standalone sources require ffprobe. Paths are rebased, with absolute fallback across drives. Review timing and sound before use. Migration preserves authored frame counts even when invalid for H3. It never rounds an old shot into a different duration.
+
+## Optional v4 continuity fields
+
+Existing scenarios need no conversion. The v2/v3 migration path stays in place. Top-level characters and assets remain canonical. Enable automatic binding with bible. Define locations and objects by name with description and optional reference_assets. Define cameras with description and optional static. In bible.initial set location and camera IDs, plus wardrobe, appearance and objects maps. These map character IDs to clothing or appearance text and object IDs to position/state text. Scene state overrides individual entries and persists into subsequent H3 scenes. Existing action transitions check from and carry to into later windows and scenes. Use cast to scope actors. The combined reference limit is nine. Use distinct scenes to change location, clothing or framing. See [the two-scene example](../examples/continuity.json).
+
+Add visual to a scene to enable analysis. Frames are zero-based in the finished scene before episode normalization. Intervals include start and exclude end. Boxes use integer pixels [x,y,width,height]. For example
+
+```json
+{
+  "static": true,
+  "cuts": [48],
+  "lighting_changes": [[10,18]],
+  "tracks": [{"id":"case","frame":5,"box":[24,20,36,30],"min_score":0.94}],
+  "policy":"failed",
+  "attempts":2,
+  "repairs":[
+    {"kind":"colour","track":"case","start":0,"end":48,"strength":0.7,"smoothing":5},
+    {"kind":"colour","start":48,"end":72,"box":[0,0,80,60]}
+  ]
+}
+```
+
+The default report policy never submits repairs. regions tries the listed intervals. failed tries rules overlapping findings, restricting colour attempts to exposure, colour or flicker. The attempt cap defaults to one, maximum eight. Rules run in order on the current selection. Colour strength ranges from zero to one and smoothing from one to 120 frames. Omit box and track for a whole-frame adjustment. A lost, ambiguous or drifting track blocks its regional edit. Mark cuts and intentional lighting changes explicitly. Brightness ramps cannot be inferred reliably.
+
+Thresholds are positive numbers under thresholds. Defaults are background 0.4 (fraction of unmasked pixels changing by over 30 grey levels), camera 4 (translation in pixels), boundary 26 (mean luma difference), colour 14 (channel residual), exposure 20 (channel mean shift), flicker 9 (reversing channel change), drift 1.5 (relative box displacement) and appearance 35 (mean absolute difference of 16 by 16 BGR crops). Use appearance_asset for a matching canonical crop. No identity classifier is implied.
+
+For CPU tracks the reference box is matched independently in every frame using one minus normalized RMS error, default 0.96. A template can reacquire after loss. Duplicate peaks are advisory. For SAM supply label instead of box, default minimum 0.7. Untracked frames are unobserved. Add matanyone true for propagation in both directions within a single shot. Split scenes at cuts for this provider. Alpha support capped by the seed score is a heuristic, not a calibrated probability. Set depth true for depth maps.
+
+Set singing.tracked to true to follow a square face context from the first frame. For finish.lip_sync.mode post, supply tracked_face as a square pixel box on each desired dialogue line, plus its normal roi inside that box at line start. Fixed crops remain the default. Translation matching and ECC registration test surrounding context. They cannot guarantee mouth landmarks. Check alignment warnings and inspect the actual output.

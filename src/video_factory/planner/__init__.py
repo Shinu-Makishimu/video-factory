@@ -1,5 +1,6 @@
 """Compile every scene before any inference or output staging."""
 
+from copy import deepcopy
 from pathlib import Path
 
 from PIL import Image
@@ -7,6 +8,7 @@ from PIL import Image
 from video_factory import postprocessing
 from video_factory.audio.master import measure
 from video_factory.configuration import check
+from video_factory.continuity.bible import resolve, visual_plan
 from video_factory.postprocessing.singing import validate as validate_singing
 from video_factory.providers.h3 import PROFILE, compile_clips
 from video_factory.storage import digest, read
@@ -75,6 +77,12 @@ def unit(doc, scene, path, assets, files):
         scene["characters"] = {
             name: characters[name] for name in scene.get("cast", characters)
         }
+        if "bible" in doc:
+            for name, look in scene.pop("_appearance", {}).items():
+                if name in scene["characters"]:
+                    scene["characters"][name] = dict(
+                        scene["characters"][name], appearance=look
+                    )
         scene["_episode"] = len(doc["scenes"]) > 1 or "soundtrack" in doc
         validate_actions(scene)
         clips = compile_clips(scene, assets, g)
@@ -171,6 +179,7 @@ def plan(path):
     files = {p: digest(p) for p in assets.values()}
     if master:
         files[str(audio)] = digest(audio)
+    state = deepcopy(doc.get("bible", {}).get("initial", {}))
     units = []
     elapsed = 0
     frame = 0
@@ -198,7 +207,70 @@ def plan(path):
                 scene["actions"][-1]["duration_seconds"] += delta
                 if scene["actions"][-1]["duration_seconds"] <= 0:
                     raise ValueError("Last action too short after frame rounding")
+            visual = scene.pop("visual", None)
+            expected = None
+            if "state" in scene and ("bible" not in doc or "actions" not in scene):
+                raise ValueError("State requires H3 and bible")
+            if "bible" in doc and "actions" in scene:
+                if visual is not None:
+                    scene["visual"] = visual
+                expected = resolve(doc, scene, state, assets)
+                scene["_appearance"] = state.get("appearance", {}).copy()
+                scene.pop("visual", None)
             item = unit(doc, scene, path, assets, files)
+            if expected:
+                item["expected"] = expected
+                for clip in [item["request"], *item.get("continuations", [])]:
+                    clip["canonical_sha256"] = [
+                        files[p] for p in clip["settings"]["image_refs"]
+                    ]
+            if visual is not None:
+                visual_fps = scene.get("finish", {}).get("output", {}).get("fps")
+                if not visual_fps:
+                    visual_fps = (
+                        24
+                        if item["request"]
+                        else (
+                            postprocessing.media.info(
+                                path.parent / item["finish"]["source"]
+                            )[1]
+                            if "source" in item["finish"]
+                            else 25
+                        )
+                    )
+                item["visual"] = visual_plan(
+                    {"visual": visual},
+                    assets,
+                    files,
+                    round(visual_fps * scene["duration_seconds"]),
+                )
+                cursor = 0
+                boundaries = []
+                if item.get("continuations"):
+                    for clip in [item["request"], *item["continuations"][:-1]]:
+                        cursor += clip["keep_frames"]
+                        boundaries.append(round(cursor * visual_fps / 24))
+                item["boundaries"] = boundaries
+                elapsed_action = 0
+                for action in scene.get("actions", []):
+                    action_start = round(elapsed_action * visual_fps)
+                    elapsed_action += action["duration_seconds"]
+                    if action.get("lighting"):
+                        visual.setdefault("lighting_changes", []).append(
+                            [action_start, round(elapsed_action * visual_fps)]
+                        )
+                    if action.get("camera"):
+                        item.setdefault("camera_moves", []).append(
+                            [action_start, round(elapsed_action * visual_fps)]
+                        )
+                    if (
+                        action.get("transitions")
+                        or action.get("camera")
+                        or action.get("lighting")
+                    ):
+                        item.setdefault("intentional", []).append(
+                            round(elapsed_action * visual_fps)
+                        )
             if episode:
                 item.update(start_frame=start_frame, frames=frame - start_frame)
             if master:
