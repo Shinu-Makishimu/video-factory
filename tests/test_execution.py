@@ -107,7 +107,7 @@ def test_provider_retry(movie):
         "-af",
         "apad",
         "-t",
-        107 / 24,
+        124 / 24,
         "-c:v",
         "libx264",
         "-c:a",

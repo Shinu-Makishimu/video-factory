@@ -98,8 +98,8 @@
         },
         "window_frames": {
           "type": "integer",
-          "minimum": 107,
-          "maximum": 737
+          "minimum": 124,
+          "maximum": 481
         },
         "seed": {
           "type": "integer",
@@ -114,7 +114,8 @@
         },
         "window_overlap": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1,
+          "maximum": 120
         },
         "provider": {
           "const": "wangp"
@@ -160,8 +161,8 @@
           },
           "window_frames": {
             "type": "integer",
-            "minimum": 107,
-            "maximum": 737
+            "minimum": 124,
+            "maximum": 481
           },
           "seed": {
             "type": "integer",
@@ -176,7 +177,8 @@
           },
           "window_overlap": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 1,
+            "maximum": 120
           },
           "provider": {
             "const": "wangp"
@@ -313,8 +315,8 @@
               },
               "window_frames": {
                 "type": "integer",
-                "minimum": 107,
-                "maximum": 737
+                "minimum": 124,
+                "maximum": 481
               },
               "seed": {
                 "type": "integer",
@@ -329,7 +331,8 @@
               },
               "window_overlap": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 1,
+                "maximum": 120
               },
               "provider": {
                 "const": "wangp"

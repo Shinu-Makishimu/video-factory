@@ -102,3 +102,151 @@ def test_reference_only_continuation(long_scene):
     assert first["image_prompt_type"] == "" and second["image_prompt_type"] == "S"
     assert first["image_refs"] == second["image_refs"]
     assert "<Picture 3>" in second["prompt"]
+
+
+@pytest.mark.parametrize("frames", [481, 482, 498, 528, 600, 648, 737, 738, 14400])
+def test_continuous_timeline(long_scene, frames):
+    doc = long_scene
+    scene = doc["scenes"][0]
+    doc["generation"] = dict(width=160, height=96)
+    doc["duration_seconds"] = scene["duration_seconds"] = frames / 24
+    scene["actions"] = [dict(id="a", action="Walk", duration_seconds=frames / 24)]
+    write("job.json", doc)
+    unit = plan("job.json")["units"][0]
+    clips = [unit["request"], *unit.get("continuations", [])]
+    retained = 0
+    for i, clip in enumerate(clips):
+        settings = clip["settings"]
+        length = settings["video_length"]
+        assert 124 <= length == settings["sliding_window_size"] <= 481
+        assert (length - 5) % 17 == 0
+        assert clip.get("previous_frame", False) == bool(i)
+        keep = clip.get("keep_frames", length)
+        assert 0 < keep <= length - int(bool(i))
+        retained += keep
+    assert retained == frames
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"window_frames": 498},
+        {"window_frames": 480},
+        {"window_overlap": 137},
+        {"window_overlap": 17},
+        {"window_overlap": 0},
+        {"frame_count": 956},
+    ],
+)
+def test_invalid_long_timing(long_scene, bad):
+    long_scene["generation"].update(bad)
+    write("job.json", long_scene)
+    with pytest.raises(ValueError):
+        plan("job.json")
+
+
+def test_continued_speech(long_scene):
+    doc = long_scene
+    doc["generation"] = dict(width=160, height=96)
+    first = doc["scenes"][0]
+    first.update(
+        duration_seconds=1, actions=[dict(id="a", action="Listen", duration_seconds=1)]
+    )
+    line = " ".join(f"word{i}" for i in range(22))
+    doc["scenes"].append(
+        dict(
+            first,
+            id="second",
+            duration_seconds=25,
+            previous_frame=True,
+            dialogue=[dict(speaker="guide", language="English", text=line)],
+            actions=[
+                dict(id="b", action=f'Say "{line}"', duration_seconds=22),
+                dict(id="c", action="Smile", duration_seconds=3),
+            ],
+        )
+    )
+    doc["duration_seconds"] = 26
+    write("job.json", doc)
+    unit = plan("job.json")["units"][1]
+    a, b = unit["request"], unit["continuations"][0]
+    assert a["previous_frame"] and b["previous_frame"]
+    assert [a["keep_frames"], b["keep_frames"]] == [480, 120]
+    assert a["settings"]["sliding_window_size"] == 481
+    assert b["settings"]["sliding_window_size"] == 124
+    assert "word20" not in a["settings"]["prompt"]
+    assert "word19" not in b["settings"]["prompt"]
+    assert 'From 0 to 2 seconds: Say "word20 word21"' in b["settings"]["prompt"]
+    assert "From 2 to 5 seconds: Smile" in b["settings"]["prompt"]
+    assert doc["scenes"][1]["dialogue"][0]["text"] == line
+
+
+def test_continued_av_boundary(long_scene, tmp_path):
+    import subprocess
+
+    from video_factory.generation import generate_scene
+
+    doc = long_scene
+    scene = doc["scenes"][0]
+    doc["generation"] = dict(width=160, height=96)
+    doc["duration_seconds"] = scene["duration_seconds"] = 22
+    scene["actions"] = [dict(id="a", action="Walk", duration_seconds=22)]
+    write("job.json", doc)
+    unit = plan("job.json")["units"][0]
+
+    def generate(req, folder):
+        second = req["previous_frame"]
+        if second:
+            with Image.open(req["settings"]["image_start"]) as image:
+                assert image.getpixel((0, 0))[0] > 240
+        length = req["settings"]["video_length"]
+        # Put a white flash and a loud pulse on the repeated frame.
+        color = "blue" if second else "red"
+        signal = r"if(lt(n\,2000)\,0.9\,0.5)" if second else "0.25"
+        return ff(
+            folder / "raw.mov",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c={color}:s=160x96:r=24",
+            "-f",
+            "lavfi",
+            "-i",
+            f"aevalsrc={signal}:s=48000:c=stereo",
+            "-vf",
+            "drawbox=color=white:t=fill:enable='eq(n,0)'",
+            "-t",
+            length / 24,
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "pcm_s16le",
+        )
+
+    provider = Mock()
+    provider.generate.side_effect = generate
+    joined = generate_scene(provider, unit, tmp_path)
+
+    def decode(*args):
+        return subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", str(joined), *args, "-"]
+        )
+
+    pcm = decode("-map", "0:a", "-f", "s16le")
+    assert pcm == b"\x00\x20" * (480 * 2000 * 2) + b"\x00\x40" * (48 * 2000 * 2)
+    pixels = decode("-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo")
+    assert len(pixels) == 528 * 3
+    assert pixels[479 * 3] > 240 and pixels[480 * 3] < 10 and pixels[480 * 3 + 2] > 240
+
+
+def test_invalid_payload_before_opening(long_scene, tmp_path):
+    from video_factory.providers.wangp import WanGP
+
+    req = plan("job.json")["units"][0]["request"]
+    req["settings"]["sliding_window_size"] = 498
+    req["opening"] = {"prompt": "Generate opening"}
+    client = WanGP({})
+    client.call = Mock()
+    with pytest.raises(ValueError, match="481"):
+        client.generate(req, tmp_path)
+    client.call.assert_not_called()

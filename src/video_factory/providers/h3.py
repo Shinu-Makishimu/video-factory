@@ -4,7 +4,60 @@ from video_factory.storage import DATA, read
 PROFILE = read(DATA / "configs/h3.json")
 
 
+MIN_WINDOW = 124
+MAX_WINDOW = 481
 MAX_FRAMES = 737
+
+
+def padded_length(needed):
+    return max(MIN_WINDOW, 5 + 17 * ((needed - 5 + 16) // 17))
+
+
+def validate_window(window, overlap):
+    if (
+        type(window) is not int
+        or not MIN_WINDOW <= window <= MAX_WINDOW
+        or (window - 5) % 17
+    ):
+        raise ValueError("H3 window must be 124 to 481 frames of the form 5 + 17k")
+    if type(overlap) is not int or not 1 <= overlap <= 120 or (overlap - 1) % 17:
+        raise ValueError("H3 overlap must be 1 to 120 frames of the form 1 + 17k")
+
+
+def validate_timing(settings, mode):
+    frames = settings["video_length"]
+    window = settings["sliding_window_size"]
+    validate_window(window, settings["sliding_window_overlap"])
+    if (
+        type(frames) is not int
+        or not MIN_WINDOW <= frames <= MAX_FRAMES
+        or (frames - 5) % 17
+    ):
+        raise ValueError("Invalid H3 request length")
+    if mode == "continuous" and frames != window:
+        raise ValueError("Continuous mode requires one full window")
+    if mode == "sliding_window" and (
+        window >= frames or settings["image_prompt_type"] != "S"
+    ):
+        raise ValueError("Invalid sliding window or start strategy")
+
+
+def local_dialogue(scene, part, action, local, left, right):
+    """Use the same word boundaries for adjacent slices of a spoken action."""
+    for line in scene.get("dialogue", []):
+        text = line["text"]
+        if text not in action["action"]:
+            continue
+        duration = action["duration_seconds"]
+        words = text.split()
+        first = round(len(words) * left / duration)
+        last = round(len(words) * right / duration)
+        fragment = (
+            text if first == 0 and last == len(words) else " ".join(words[first:last])
+        )
+        local["action"] = local["action"].replace(text, fragment)
+        if fragment:
+            part["dialogue"].append(dict(line, text=fragment))
 
 
 def compile_clips(scene, assets, g):
@@ -15,33 +68,29 @@ def compile_clips(scene, assets, g):
     continued = scene.get("previous_frame", False)
     if continued:
         scene = dict(scene, starting_frame={"strategy": "continuation"})
-    if total <= MAX_FRAMES - int(continued):
-        if (
-            not continued
-            and (total >= 124 or total == 107 and not scene.get("_episode"))
-            and (total - 5) % 17 == 0
-        ):
-            return [compile_request(scene, assets, g)]
-        if (
-            abs(total - exact) > 1e-7
-            or g.get("frame_count", total) != total
-            or total < 1
-        ):
-            raise ValueError("Invalid scene frame count")
-        padded = max(124, 5 + 17 * ((total + int(continued) - 5 + 16) // 17))
-        settings = dict(g, frame_count=padded)
-        if settings["mode"] == "continuous":
-            settings.setdefault("window_frames", padded)
-        clip = compile_request(
-            dict(scene, duration_seconds=padded / fps), assets, settings
-        )
-        clip.update(previous_frame=continued, keep_frames=total)
-        return [clip]
-    if abs(total - exact) > 1e-7 or g.get("frame_count", total) != total:
+    if abs(total - exact) > 1e-7 or g.get("frame_count", total) != total or total < 1:
         raise ValueError("Timeline duration and total frame count must agree")
-    window = g.get("window_frames", 481)
-    if (window - 5) % 17 or g["mode"] == "segmented" or window < 124:
-        raise ValueError("Long H3 scenes need a valid continuous or sliding window")
+    window = g.get("window_frames", MAX_WINDOW)
+    validate_window(window, g["window_overlap"])
+    needed = total + int(continued)
+    if needed <= MAX_WINDOW:
+        padded = padded_length(needed)
+        clip = compile_request(
+            dict(scene, duration_seconds=padded / fps),
+            assets,
+            dict(g, frame_count=padded),
+        )
+        if continued or padded != total:
+            clip.update(previous_frame=continued, keep_frames=total)
+        return [clip]
+    if g["mode"] == "segmented":
+        raise ValueError("Split segmented actions into scenes before planning")
+    # Untimed lines without a matching action belong to the first prompt only.
+    unbound = [
+        line
+        for line in scene.get("dialogue", [])
+        if not any(line["text"] in a["action"] for a in scene["actions"])
+    ]
     # Reserve a frame for the shared boundary. Slice actions in scene time,
     # then rebase each prompt to its own zero-based clock.
     clips = []
@@ -49,7 +98,10 @@ def compile_clips(scene, assets, g):
     for start in range(0, total, window - 1):
         stop = min(total, start + window - 1)
         part = dict(
-            scene, actions=[], props=states.copy(), duration_seconds=window / fps
+            scene,
+            actions=[],
+            dialogue=[] if start else unbound.copy(),
+            props=states.copy(),
         )
         if stop < total:
             part.pop("ending_composition", None)
@@ -62,17 +114,21 @@ def compile_clips(scene, assets, g):
             duration = min(end, stop / fps) - max(elapsed, start / fps)
             if duration > 1e-8:
                 local = dict(action, duration_seconds=duration)
+                left = max(0, start / fps - elapsed)
+                local_dialogue(scene, part, action, local, left, left + duration)
                 if end > stop / fps + 1e-8:
                     local.pop("transitions", None)
                 for key, transition in local.get("transitions", {}).items():
                     states[key] = transition["to"]
                 part["actions"].append(local)
             elapsed = end
+        length = padded_length(stop - start + 1)
+        part["duration_seconds"] = length / fps
         settings = dict(
             g,
             mode="continuous",
-            window_frames=window,
-            frame_count=window,
+            window_frames=length,
+            frame_count=length,
             seed=g["seed"] + len(clips),
         )
         clip = compile_request(part, assets, settings)
@@ -106,33 +162,13 @@ def compile_request(scene, assets, g):
             raise ValueError("aspect_ratio conflicts with dimensions")
     if g["mode"] == "segmented":
         raise ValueError("Split segmented actions into scenes before planning")
-    if (
-        abs(n - frames) > 1e-7
-        or frames < 107
-        or frames > MAX_FRAMES
-        or (frames - 5) % 17
-        or (window - 5) % 17
-        or window > 737
-    ):
-        raise ValueError(
-            "H3 needs exact frame timing, 107 to 737 total frames in this adapter, 5 + 17k frames and windows up to 737. Try 481/24 seconds."
-        )
-    if g["mode"] == "continuous" and frames != window:
-        raise ValueError("Continuous mode requires one full window")
+    if abs(n - frames) > 1e-7:
+        raise ValueError("H3 needs exact frame timing")
     start = scene["starting_frame"]
     strategy = start["strategy"]
     refs = [assets[r["asset"]] for r in scene["references"]]
     if strategy == "reference_only" and not refs:
         raise ValueError("References required without a supplied start")
-    if g["mode"] == "sliding_window":
-        overlap = g["window_overlap"]
-        if (
-            window >= frames
-            or not 0 < overlap < window
-            or (overlap - 1) % 17
-            or strategy == "reference_only"
-        ):
-            raise ValueError("Invalid sliding window, overlap or start strategy")
     resolution = f"{width}x{height}"
     opening = None
     if strategy == "generated":
@@ -179,6 +215,7 @@ def compile_request(scene, assets, g):
         video_prompt_type="I" if refs else "",
         prompt=prompt(scene),
     )
+    validate_timing(settings, g["mode"])
     return dict(
         settings=settings,
         opening=opening,
@@ -188,6 +225,7 @@ def compile_request(scene, assets, g):
 
 
 def preflight(report, settings, mode):
+    validate_timing(settings, mode)
     tasks = report.get("tasks", [])
     if len(tasks) != 1:
         raise ValueError("Provider preflight did not report exactly one task")
@@ -201,6 +239,7 @@ def preflight(report, settings, mode):
         "seed",
         "video_length",
         "sliding_window_size",
+        "sliding_window_overlap",
         "video_prompt_type",
         "image_prompt_type",
     ):
@@ -217,6 +256,10 @@ def preflight(report, settings, mode):
         raise ValueError("Provider did not report the requested start image")
     plan = task.get("window_plan") or {}
     windows = plan.get("windows", [])
+    if any(
+        w.get("generated_frames", 0) > settings["sliding_window_size"] for w in windows
+    ):
+        raise ValueError("Provider planned an oversized H3 window")
     if plan.get("total_frames") != settings["video_length"]:
         raise ValueError("Provider window plan changes the requested duration")
     if mode in ("continuous", "segmented") and len(windows) != 1:

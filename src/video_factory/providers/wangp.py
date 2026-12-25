@@ -11,7 +11,7 @@ from mcp.client.streamable_http import streamablehttp_client
 
 from video_factory.storage import digest, read, write
 
-from .h3 import PROFILE, preflight
+from .h3 import PROFILE, preflight, validate_timing
 
 
 async def rpc(endpoint, name=None, **arguments):
@@ -135,6 +135,7 @@ class WanGP:
 
     def generate(self, request, folder):
         settings = dict(request["settings"], overrides=self.config.get("overrides", ""))
+        validate_timing(settings, request["mode"])
         missing = missing_weights(self.config)
         if missing or settings["model_type"] not in self.config.get("installed", []):
             raise RuntimeError(

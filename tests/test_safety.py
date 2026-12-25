@@ -25,13 +25,22 @@ def test_missing(tmp_path, capsys):
 
 
 def test_preflight():
-    settings = dict(video_length=481, seed=88, image_refs=["example"])
+    settings = dict(
+        video_length=481,
+        sliding_window_size=481,
+        sliding_window_overlap=18,
+        seed=88,
+        image_refs=["example"],
+    )
     task = dict(
         settings=settings,
         inputs=[dict(role="image_refs")],
         window_plan=dict(total_frames=481, windows=[{}]),
     )
     preflight(dict(tasks=[task]), settings, "continuous")
+    task["settings"] = dict(settings, sliding_window_overlap=35)
+    with pytest.raises(ValueError, match="overlap"):
+        preflight(dict(tasks=[task]), settings, "continuous")
     task["settings"] = dict(settings, seed=89)
     with pytest.raises(ValueError, match="seed"):
         preflight(dict(tasks=[task]), settings, "continuous")
