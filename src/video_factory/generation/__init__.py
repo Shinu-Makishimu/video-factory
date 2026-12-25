@@ -14,6 +14,7 @@ from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider
 from video_factory.providers.local import verify_workers
+from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import digest, environment, read, write
 
@@ -172,7 +173,7 @@ def episode(snapshot, folder, provider, state, log):
 def execute(path=None, run_id=None, scene=None, provider: Provider | None = None):
     config = environment()
     root = config["runs"]
-    with exclusive(config.get("lock", root / "factory.lock")):
+    with exclusive(config.get("lock", root / "factory.lock")), render_server():
         variants = {}
         if run_id:
             if not re.fullmatch("[a-f0-9]{32}", run_id):

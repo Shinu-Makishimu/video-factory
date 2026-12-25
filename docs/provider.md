@@ -16,6 +16,12 @@ Copy [environment.example.json](../configs/environment.example.json) to `factory
 | `voice_python`, `voice_home` | VieNeu interpreter and prepared Hugging Face cache |
 | `font` | Local font covering every caption glyph |
 
+### Automatic startup
+
+`render`, `resume` and `rerender` start WanGP on the first MCP request if the configured local port is closed. Set `python`, `wan` and `outputs` and use an endpoint such as `http://127.0.0.1:8000/mcp`. The factory also accepts `localhost` for automatic startup. Other hosts, HTTPS and custom paths require an externally managed server.
+
+The factory launches `wgp.py --mcp` on IPv4 loopback, waits up to three minutes for the listener and checks the required tools. Server output appends to `wangp-server.log` under `runs`. The factory stops its own process on completion, failure or Ctrl+C. It leaves existing listeners alone. `doctor` checks an already running server and can report it offline before a render.
+
 Verify Ref2VA pruned weights, eight-step PDD heads, audio VAE and the server's remaining dependencies. Then add `minimax_h3_ref2va_pruned_pdd` to `installed`. The detector checks selected file patterns and nonzero sizes. It cannot establish completeness or compatibility. For generated openings verify the Qwen Image 2.1 Turbo 8 Steps template for `edit_image` with references or `gen_image` without them and add `qwen_image`.
 
 Optional identifiers include `vieneu`, `qwen3_tts_base`, `qwen3_tts_voicedesign`, `infinitetalk`, `infinitetalk_multi`, `mmaudio`, `ace_step_v1_5_turbo_lm_1_7b` and `seedvr2`. Enable only locally provisioned models. The worker launches external interpreters with Hugging Face offline flags. The service and third-party download mechanisms remain separately administered. Disable automatic downloads there before use. No installation or checkpoint is bundled.

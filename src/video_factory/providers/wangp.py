@@ -12,6 +12,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from video_factory.storage import digest, read, write
 
 from .h3 import PROFILE, preflight, validate_timing
+from .server import ensure_server
 
 
 async def rpc(endpoint, name=None, **arguments):
@@ -62,6 +63,7 @@ class WanGP:
         self.config = config
 
     def call(self, name, **kwargs):
+        ensure_server(self.config, rpc)
         return asyncio.run(rpc(self.config["endpoint"], name, **kwargs))
 
     def stage(self, name):
