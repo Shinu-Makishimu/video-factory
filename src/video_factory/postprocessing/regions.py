@@ -47,7 +47,7 @@ def encode(path, src, images, count, size=None, audio=True):
     return path
 
 
-def verify_timeline(src, candidate, rule, count):
+def verify_timeline(src, candidate, rule, count, inspect=None):
     """Reject retiming, outside edits and severe detail loss."""
 
     def times(path):
@@ -75,6 +75,9 @@ def verify_timeline(src, candidate, rule, count):
     for (i, a), (_, b) in zip(
         frames(src, 0, count, 1), frames(candidate, 0, count, 1), strict=True
     ):
+        if inspect is not None:
+            inspect(i, a, b)
+            continue
         if not rule["start"] <= i < rule["end"]:
             if not np.array_equal(a, b):
                 raise ValueError("Edit leaked outside interval")

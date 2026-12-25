@@ -1,5 +1,7 @@
 # Video Factory
 
+[Timed dialogue, hybrid audio and environment review](docs/dialogue-and-environment.md)
+
 Render one JSON scenario into an MP4 with independent H3 scenes, optional last-frame continuation, frame-accurate hard cuts and a continuous MP3 or WAV soundtrack. Projects can run up to 600 seconds. Existing footage can be mixed with generated scenes. InfiniteTalk can animate one singer with fixed or tracked context in selected shots.
 
 ## Install
@@ -69,6 +71,10 @@ Replace RUN_ID with the 32-character identifier. Resume requires unchanged scena
 ## Develop
 
 Run `python -m pytest -q`, `ruff check .`, `ruff format --check .` and `python scripts/audit_tree.py`. CI uses synthetic media and mocked inference. Keep local scenarios under `private/`. Plans, logs and manifests contain prompts and resolved paths. Review every staged file before sharing. No release license has been selected.
+
+## Level 7.4 temporal repair
+
+Run `video-factory repair RUN_ID` for a dry run or add `--policy preview` to test local corrections on a completed edit. Use `render SCENARIO --temporal preview` to run the same checks after a future render. [Temporal repair and blind review](docs/temporal-repair.md) describes the evidence, output files and limits.
 
 ## Level 7.3 continuity and repair
 

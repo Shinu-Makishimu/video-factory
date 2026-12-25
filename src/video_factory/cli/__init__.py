@@ -97,12 +97,31 @@ def main(argv=None):
     for name in ["validate", "plan", "render", "migrate", "doctor"]:
         p = subs.add_parser(name)
         p.add_argument("scenario", type=Path, nargs="?" if name == "doctor" else None)
+        if name == "render":
+            p.add_argument("--temporal", choices=["report", "preview"])
         if name == "migrate":
             p.add_argument("target", type=Path)
+    audit_parser = subs.add_parser("audit-speech")
+    audit_parser.add_argument("run_id")
+    audit_parser.add_argument("--model", type=Path, required=True)
+    audit_parser.add_argument("--language")
+    repair_parser = subs.add_parser("repair")
+    repair_parser.add_argument("run_id")
+    repair_parser.add_argument(
+        "--policy", choices=["report", "preview"], default="report"
+    )
+    repair_parser.add_argument("--budget", type=int, default=1800, help="seconds")
+    repair_parser.add_argument("--limit", type=int, default=8)
+    review = subs.add_parser("review-repair")
+    review.add_argument("run_id")
+    review.add_argument("key")
+    review.add_argument("--choose", choices=["A", "B", "neither"])
+    review.add_argument("--note")
     subs.add_parser("status")
     for name in ["resume", "rerender"]:
         p = subs.add_parser(name)
         p.add_argument("run_id")
+        p.add_argument("--temporal", choices=["report", "preview"])
         if name == "rerender":
             p.add_argument("--scene", required=True)
     args = parser.parse_args(argv)
@@ -110,6 +129,10 @@ def main(argv=None):
     try:
         if cmd == "doctor":
             result = doctor(args.scenario)
+        elif cmd == "audit-speech":
+            from video_factory.qa.speech import audit
+
+            result = audit(args.run_id, args.model, args.language)
         elif cmd == "status":
             result = [
                 read(p) for p in sorted(environment()["runs"].glob("*/status.json"))
@@ -125,10 +148,22 @@ def main(argv=None):
             result = plan(args.scenario)
             if cmd == "validate":
                 result = dict(valid=True, scenes=len(result["units"]), scope="offline")
+        elif cmd == "review-repair":
+            from video_factory.assembly.review import review_repair
+
+            result = review_repair(args.run_id, args.key, args.choose, args.note)
+        elif cmd == "repair":
+            from video_factory.postprocessing.temporal import repair
+
+            result = repair(args.run_id, args.policy, args.budget, args.limit)
         elif cmd == "render":
             result = execute(args.scenario)
         else:
             result = execute(run_id=args.run_id, scene=getattr(args, "scene", None))
+        if getattr(args, "temporal", None):
+            from video_factory.postprocessing.temporal import repair
+
+            result["temporal"] = repair(result["run_id"], args.temporal)
         print(json.dumps(result, indent=2))
         return int(cmd == "doctor" and not result["ready"])
     except Exception as exc:

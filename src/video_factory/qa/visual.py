@@ -22,9 +22,28 @@ def appearance(image):
     return cv2.resize(image, (16, 16), interpolation=cv2.INTER_AREA).astype(float)
 
 
+def corners(image):
+    """Sample outside the central subject area, independent of resolution."""
+    reduced = cv2.resize(image, (40, 24), interpolation=cv2.INTER_AREA)
+    return np.array(
+        [
+            np.median(reduced[y : y + 5, x : x + 8], axis=(0, 1))
+            for y in (0, 19)
+            for x in (0, 32)
+        ]
+    )
+
+
 def scan(folder, src, count, unit, paths, errors, predecessor=None):
     cfg = unit["visual"]
     thresholds = DEFAULTS | cfg.get("thresholds", {})
+    environment = None
+    if "environment_asset" in cfg:
+        reference = cv2.imread(cfg["environment_asset"])
+        if reference is None:
+            raise ValueError("Unreadable environment reference")
+        environment = corners(reference)
+        thresholds.setdefault("environment", 45)
     cuts = set(cfg.get("cuts", []))
     intentional = set(unit.get("intentional", []))
     tracks = {
@@ -104,6 +123,13 @@ def scan(folder, src, count, unit, paths, errors, predecessor=None):
                     "review against canonical crop",
                 )
         moving = any(a <= i <= b for a, b in unit.get("camera_moves", []))
+        if environment is not None and not light and not moving:
+            check(
+                "environment",
+                np.abs(corners(image) - environment).mean(),
+                "mean absolute corner colour difference from reference",
+                "review background and opening",
+            )
         if reset or light or moving:
             anchor = grey
             anchor_free = free

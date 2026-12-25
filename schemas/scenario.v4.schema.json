@@ -1150,6 +1150,14 @@
                   "minLength": 1,
                   "pattern": "\\S"
                 },
+                "replacement_file": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "action_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "language": {
                   "type": "string",
                   "minLength": 1,
@@ -1311,9 +1319,17 @@
               "depth": {
                 "type": "boolean"
               },
+              "environment_asset": {
+                "type": "string",
+                "minLength": 1
+              },
               "thresholds": {
                 "type": "object",
                 "properties": {
+                  "environment": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
                   "background": {
                     "type": "number",
                     "exclusiveMinimum": 0

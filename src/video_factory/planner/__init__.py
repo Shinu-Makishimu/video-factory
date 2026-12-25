@@ -45,6 +45,21 @@ def validate_actions(scene):
             raise ValueError("Unknown native speaker " + line["speaker"])
 
 
+def dialogue_slots(scene):
+    """Return authored local time ranges, in performance order."""
+    lines = {
+        line["action_id"]: line
+        for line in scene.get("dialogue", [])
+        if "action_id" in line
+    }
+    start = 0
+    for action in scene.get("actions", []):
+        end = start + action["duration_seconds"]
+        if line := lines.get(action["id"]):
+            yield line, start, end
+        start = end
+
+
 def unit(doc, scene, path, assets, files):
     duration = scene["duration_seconds"]
     finish = dict(version=3, **scene.get("finish", {}))
@@ -96,6 +111,28 @@ def unit(doc, scene, path, assets, files):
         mix.setdefault("native", int(g["native_audio"]))
         if not g["native_audio"] and (mix["native"] or scene.get("dialogue")):
             raise ValueError("Enable native_audio for speech or native mix")
+    for line in scene.get("dialogue", []):
+        if "replacement_file" in line and "action_id" not in line:
+            raise ValueError("An audio replacement requires action_id")
+    for line, start, end in dialogue_slots(scene):
+        if "replacement_file" in line:
+            rate, samples = measure((path.parent / line["replacement_file"]).resolve())
+            if samples <= 0 or samples > round((end - start) * rate):
+                raise ValueError(
+                    f"Replacement must fit spoken action {line['action_id']}"
+                )
+            tracks = finish.setdefault("dialogue", [])
+            if any(t["start"] < end and t["end"] > start for t in tracks):
+                raise ValueError("Audio replacement overlaps dialogue")
+            tracks.append(
+                dict(
+                    speaker=line["speaker"],
+                    file=line["replacement_file"],
+                    start=start,
+                    end=end,
+                    fit="error",
+                )
+            )
     if "soundtrack" in doc:
         if lip.get("mode", "disabled") != "disabled" or any(
             finish.get(k) for k in ("dialogue", "effects", "music")

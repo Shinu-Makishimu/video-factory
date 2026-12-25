@@ -83,6 +83,7 @@ def visual_plan(scene, assets, files, count):
             item[key] = path
             item["sha256"] = files[path]
 
+    bind(cfg, "environment_asset")
     ids = set()
     for t in cfg.get("tracks", []):
         if t["id"] == "$depth" or t["id"] in ids or t.get("frame", 0) >= count:

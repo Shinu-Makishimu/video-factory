@@ -46,7 +46,7 @@ def local_dialogue(scene, part, action, local, left, right):
     """Use the same word boundaries for adjacent slices of a spoken action."""
     for line in scene.get("dialogue", []):
         text = line["text"]
-        if text not in action["action"]:
+        if "action_id" in line or text not in action["action"]:
             continue
         duration = action["duration_seconds"]
         words = text.split()
@@ -58,6 +58,47 @@ def local_dialogue(scene, part, action, local, left, right):
         local["action"] = local["action"].replace(text, fragment)
         if fragment:
             part["dialogue"].append(dict(line, text=fragment))
+
+
+def speech_windows(scene, fps, capacity, total):
+    """Protect explicitly timed actions. Preserve legacy untimed scenarios."""
+    lines = scene.get("dialogue", [])
+    protected = []
+    if any("action_id" in line for line in lines):
+        actions = {a["id"]: a for a in scene["actions"]}
+        seen = set()
+        for line in lines:
+            key = line.get("action_id")
+            if key not in actions or key in seen:
+                raise ValueError("Bind every line to a distinct existing action_id")
+            seen.add(key)
+            action = actions[key]
+            if action.get("actors") and line["speaker"] not in action["actors"]:
+                raise ValueError(f"Speaker absent from action {key}")
+            if line["text"] in action["action"]:
+                raise ValueError(f"Remove duplicate spoken text from action {key}")
+            action["_speech"] = line
+        elapsed = 0
+        for key, action in actions.items():
+            end = elapsed + action["duration_seconds"] * fps
+            if key in seen:
+                if max(abs(t - round(t)) for t in (elapsed, end)) > 1e-6:
+                    raise ValueError(f"Align spoken action {key} to whole frames")
+                if not 0 < round(end) - round(elapsed) <= capacity:
+                    raise ValueError(
+                        f"Split spoken action {key} at a sentence boundary"
+                    )
+                protected.append((round(elapsed), round(end)))
+            elapsed = end
+    start = 0
+    while start < total:
+        stop = min(total, start + capacity)
+        for left, right in protected:
+            if left < stop < right:
+                stop = left
+                break
+        yield start, stop
+        start = stop
 
 
 def compile_clips(scene, assets, g):
@@ -72,7 +113,13 @@ def compile_clips(scene, assets, g):
         raise ValueError("Timeline duration and total frame count must agree")
     window = g.get("window_frames", MAX_WINDOW)
     validate_window(window, g["window_overlap"])
+    scene = dict(scene, actions=[dict(a) for a in scene["actions"]])
     needed = total + int(continued)
+    windows = list(
+        speech_windows(
+            scene, fps, needed if needed <= MAX_WINDOW else window - 1, total
+        )
+    )
     if needed <= MAX_WINDOW:
         padded = padded_length(needed)
         clip = compile_request(
@@ -89,14 +136,14 @@ def compile_clips(scene, assets, g):
     unbound = [
         line
         for line in scene.get("dialogue", [])
-        if not any(line["text"] in a["action"] for a in scene["actions"])
+        if "action_id" not in line
+        and not any(line["text"] in a["action"] for a in scene["actions"])
     ]
     # Reserve a frame for the shared boundary. Slice actions in scene time,
     # then rebase each prompt to its own zero-based clock.
     clips = []
     states = dict(scene.get("props", {}))
-    for start in range(0, total, window - 1):
-        stop = min(total, start + window - 1)
+    for start, stop in windows:
         part = dict(
             scene,
             actions=[],

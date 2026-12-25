@@ -38,6 +38,10 @@ def prompt(s):
         for key, change in a.get("transitions", {}).items():
             states[key] = change["to"]
         bits = [a["action"]]
+        if line := a.get("_speech"):
+            bits.append(
+                f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
+            )
         for label, key in [
             ("Actors", "actors"),
             ("Expression", "emotion"),
@@ -86,5 +90,7 @@ def prompt(s):
     for key, value in s.get("continuity", {}).items():
         temporal += f" {key}: {value}."
     for line in s.get("dialogue", []):
+        if "action_id" in line:
+            continue
         temporal += f" {line['speaker']} ({line['language']}, {line.get('emotion', '')}): {line['text']}"
     return temporal
