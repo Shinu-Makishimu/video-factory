@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Video Factory private revision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "scenario",
+    "scenario_sha256",
+    "plan_sha256",
+    "parents",
+    "tools",
+    "mapping",
+    "takes",
+    "timeline",
+    "fps",
+    "rate",
+    "changes",
+    "unresolved",
+    "baseline",
+    "decisions"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scenario": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scenario_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "plan_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "parents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "scenario_sha256",
+          "plan",
+          "status"
+        ],
+        "properties": {
+          "run": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "scenario_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "plan": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "tools": {
+      "type": "object"
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scenes",
+        "actions"
+      ],
+      "properties": {
+        "scenes": {
+          "type": "object"
+        },
+        "actions": {
+          "type": "object"
+        }
+      }
+    },
+    "takes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "scene",
+          "attempt",
+          "path",
+          "sha256",
+          "components",
+          "evidence",
+          "findings",
+          "verified"
+        ],
+        "properties": {
+          "run": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{32}|revision-[a-f0-9]{64})$"
+          },
+          "scene": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "findings": {
+            "type": "array",
+            "items": {}
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scene",
+          "frames",
+          "samples",
+          "actions",
+          "dialogue",
+          "previous",
+          "selected",
+          "reason",
+          "fingerprints"
+        ],
+        "properties": {
+          "scene": {
+            "type": "string",
+            "minLength": 1
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "dialogue": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "previous": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selected": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fingerprints": {
+            "type": "object"
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "fps": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "rate": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "changes": {
+      "type": "object"
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "baseline": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op",
+          "scene",
+          "time",
+          "reason",
+          "evidence",
+          "digests"
+        ],
+        "if": {"properties": {"op": {"const": "generated"}}},
+        "then": {"required": ["take", "record"]},
+        "else": {"not": {"required": ["record"]}},
+        "properties": {
+          "op": {
+            "enum": [
+              "select",
+              "generated",
+              "lock",
+              "unlock",
+              "approve"
+            ]
+          },
+          "scene": {
+            "type": "string",
+            "minLength": 1
+          },
+          "time": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "component": {
+            "type": "string",
+            "minLength": 1
+          },
+          "record": {
+            "$ref": "#/properties/takes/additionalProperties"
+          },
+          "take": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "range": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "donor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "interval": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "evidence": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "digests": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

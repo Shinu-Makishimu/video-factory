@@ -12,12 +12,16 @@ speech = ["faster-whisper>=1.1,<2"]
 dev = ["pytest>=8","ruff>=0.11"]
 [project.scripts]
 video-factory = "video_factory.cli:main"
+scenario-writer = "video_factory.writer:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/video_factory"]
 [tool.hatch.build.targets.wheel.force-include]
 "schemas" = "video_factory/schemas"
 "configs/h3.json" = "video_factory/configs/h3.json"
+"docs/writer-plot-prompt.md" = "video_factory/docs/writer-plot-prompt.md"
+"docs/writer-story-prompt.md" = "video_factory/docs/writer-story-prompt.md"
+"docs/writer-scene-prompt.md" = "video_factory/docs/writer-scene-prompt.md"
 
 [tool.ruff]
 target-version = "py311"

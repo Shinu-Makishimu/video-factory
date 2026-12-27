@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,6 +14,7 @@ from video_factory.planner import plan
 from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider, UncertainJob
+from video_factory.providers.h3 import check_resolved
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
@@ -43,9 +45,42 @@ def errors(exc):
     return [str(exc) or type(exc).__name__, *(errors(parent) if parent else [])]
 
 
+def boundary_image(cache, video, index):
+    """Index decoded pixels separately from the source container and its metadata."""
+    stream = postprocessing.media.probe(video)[1]
+    if not 0 <= index < int(stream["nb_frames"]):
+        raise ValueError("Invalid retained boundary")
+    frame = cache.stage(
+        "boundary",
+        [digest(video), index],
+        lambda tmp: assembly.last_frame(tmp, video, index),
+    )
+    image = cache.stage(
+        "decoded", [digest(frame)], lambda tmp: shutil.copyfile(frame, tmp / "last.png")
+    )
+    metadata = {
+        k: v
+        for k, v in stream.items()
+        if k in ("width", "height", "avg_frame_rate", "pix_fmt", "sample_aspect_ratio")
+        or k.startswith("crop_")
+    }
+    info = frame.parent / "retained.json"
+    if not info.exists():
+        write(
+            info,
+            dict(index=index, stream=metadata, image=str(image), sha256=digest(image)),
+        )
+    return image
+
+
 def generate_scene(provider, unit, folder):
+    def submit(clip, dest):
+        if not clip.get("opening"):
+            check_resolved(clip, clip["settings"])
+        return provider.generate(clip, dest)
+
     if "keep_frames" not in unit["request"]:
-        raw = provider.generate(unit["request"], folder)
+        raw = submit(unit["request"], folder)
         assembly.validate_master(raw, unit["request"])
         return raw
     clips = [unit["request"], *unit.get("continuations", [])]
@@ -59,13 +94,9 @@ def generate_scene(provider, unit, folder):
             index = (
                 clips[i - 1]["keep_frames"] - 1 + int(clips[i - 1]["previous_frame"])
             )
-            frame = cache.stage(
-                "boundary",
-                [video, index],
-                lambda tmp: assembly.last_frame(tmp, video, index),
-            )
+            frame = boundary_image(cache, video, index)
             clip = dict(clip, settings=dict(clip["settings"], image_start=str(frame)))
-        raw = provider.generate(clip, dest)
+        raw = submit(clip, dest)
         assembly.validate_master(raw, clip)
         videos.append(raw)
     joined = cache.stage(
@@ -80,25 +111,63 @@ def generate_scene(provider, unit, folder):
     return joined
 
 
-def render_unit(snapshot, folder, provider, unit, outputs, shared, cache):
+def media_key(unit, request, cache, variant):
+    def resolved(clip):
+        data = dict(clip)
+        for field in ("settings", "opening"):
+            if value := clip.get(field):
+                data[field] = dict(
+                    value, image_refs=[digest(p) for p in value["image_refs"]]
+                )
+                if value.get("image_start"):
+                    data[field]["image_start"] = digest(value["image_start"])
+        return data
+
+    return postprocessing.fingerprint(
+        [
+            [resolved(c) for c in [request, *unit.get("continuations", [])]],
+            cache.version,
+            cache.versions,
+            environment().get("overrides", ""),
+            variant,
+        ]
+    )
+
+
+def render_unit(
+    snapshot,
+    folder,
+    provider,
+    unit,
+    outputs,
+    shared,
+    cache,
+    *,
+    master=None,
+    native=None,
+):
     finish = dict(unit["finish"])
     request = unit["request"]
-    if request:
+    if master:
+        finish["source"] = str(master)
+    elif request:
         if unit["previous_frame"]:
             previous = outputs[-1]
             index = int(postprocessing.media.probe(previous)[1]["nb_frames"]) - 1
-            frame = shared.stage(
-                "boundary",
-                [digest(previous), index],
-                lambda tmp: assembly.last_frame(tmp, previous, index),
-            )
+            frame = boundary_image(shared, previous, index)
             request = dict(
                 request, settings=dict(request["settings"], image_start=str(frame))
             )
         refs = request["settings"]["image_refs"] + [request["settings"]["image_start"]]
+        legacy_request = request
+        if unit["previous_frame"]:
+            original = shared.results["boundary"]["path"]
+            legacy_request = dict(
+                request, settings=dict(request["settings"], image_start=original)
+            )
         identity = [
             unit["id"],
-            request,
+            legacy_request,
             unit.get("continuations"),
             *([unit["expected"]] if "expected" in unit else []),
             [digest(p) for p in refs if p],
@@ -107,10 +176,24 @@ def render_unit(snapshot, folder, provider, unit, outputs, shared, cache):
             environment().get("overrides", ""),
             snapshot.get("variants", {}).get(unit["id"]),
         ]
-        key = postprocessing.fingerprint(identity)
+        key = media_key(unit, request, cache, identity[-1])
         work = folder.parent / "scene-cache" / key
         work.mkdir(parents=True, exist_ok=True)
         receipt = work / "master.json"
+        legacy = (
+            folder.parent
+            / "scene-cache"
+            / postprocessing.fingerprint(identity)
+            / "master.json"
+        )
+        if not receipt.exists() and legacy.exists():
+            old = read(legacy)
+            if digest(old["path"]) != old["sha256"]:
+                raise ValueError("Changed legacy master")
+            write(receipt, old)
+        elif not receipt.exists() and legacy.parent.is_dir():
+            # A 7.5 job may have been submitted before the cache migration.
+            work = legacy.parent
         if receipt.exists():
             saved = read(receipt)
             raw = Path(saved["path"])
@@ -118,16 +201,25 @@ def render_unit(snapshot, folder, provider, unit, outputs, shared, cache):
                 raise ValueError("Changed scene master")
         else:
             raw = generate_scene(provider, dict(unit, request=request), work)
-            write(receipt, dict(path=str(raw), sha256=digest(raw)))
+            opening = request["settings"].get("image_start")
+            write(
+                receipt,
+                dict(
+                    path=str(raw),
+                    sha256=digest(raw),
+                    media_key=key,
+                    opening_sha256=digest(opening) if opening else None,
+                ),
+            )
         finish["source"] = str(raw)
     variant = snapshot.get("variants", {}).get(unit["id"])
     scope = postprocessing.fingerprint(
-        [snapshot["source"], unit["id"], finish, variant]
+        [digest(finish["source"]) if finish.get("source") else finish, variant]
     )
     scene_root = folder.parent / "scene-cache" / scope
     scene_root.mkdir(parents=True, exist_ok=True)
     result = postprocessing.run(
-        snapshot["source"], scene_root / "stages", document=finish
+        snapshot["source"], scene_root / "stages", document=finish, native_source=native
     )
     src = Path(result["final"])
     if "soundtrack" in snapshot:
@@ -199,6 +291,8 @@ def guarded(snapshot, unit, render, prior, state, log):
         attempts.append(
             dict(
                 attempt=attempt,
+                master=entry.get("master"),
+                manifest=entry.get("manifest"),
                 seed=current["request"]["settings"]["seed"]
                 if current["request"]
                 else None,
@@ -313,6 +407,7 @@ def execute(
             folder = root / run_id
             folder.mkdir(parents=True)
             write(folder / "plan.json", snapshot)
+            (folder / "script.json").write_bytes(Path(path).read_bytes())
         unit = snapshot["units"][0]
         state = dict(run_id=run_id, scene=unit["id"], status="running")
         log = folder / "status.json"

@@ -1,16 +1,18 @@
 # Roadmap
 
-## Proposed levels 7.6 to 8.1
+## Levels 7.6 to 8.1
 
-Follow the [revision and take management plan](docs/revision-workflow.md) for scope, dependencies and acceptance tests. These milestones are proposed.
+The [revision CLI](docs/revisions.md) implements the 7.6 and 7.7 workflow. See the [revision and take management plan](docs/revision-workflow.md) for acceptance criteria and proposed levels 7.8 through 8.1.
 
 | Level | Deliverable |
 | --- | --- |
-| 7.6 and 7.7 | Compare revisions, select and lock takes, plan dependencies and assemble an offline edit with traceable inputs |
+| 7.6 and 7.7 | Compare revisions, select, lock and approve takes from the CLI, plan dependencies, reuse existing masters and assemble an offline edit with traceable inputs. Donor lines are separate files prepared by the editor |
 | 7.8 | Check speech activity, words and speaker evidence across generated and edited footage |
 | 7.9 | Align sound events to reviewed markers and preview local edits |
 | 8.0 | Validate intent before generation and calibrate semantic review |
 | 8.1 | Compare candidates against the approved edit and support rollback |
+
+The [semantic continuity plan](docs/semantic-continuity/plan.md) is delivered inside these levels: A in 7.5, B in 7.7 and 8.0, C in 7.6 and 8.1, D in 8.0.
 
 ## 7.5 Generic continuity checks
 

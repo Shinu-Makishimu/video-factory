@@ -2,6 +2,9 @@
 !*/
 !*.py
 !*.md
+!*.rs
+!/ui/Cargo.lock
+!/ui/Cargo.toml
 !pyproject.toml
 !.gitignore
 !/.github/workflows/*.yml
@@ -17,11 +20,13 @@
 !/schemas/scenario.v2.schema.json
 !/schemas/scenario.v3.schema.json
 !/schemas/scenario.v4.schema.json
+!/schemas/revision.v1.schema.json
 .venv/
 venv/
 __pycache__/
 .*cache/
 build/
+target/
 dist/
 run/
 runs/

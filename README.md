@@ -2,7 +2,7 @@
 
 See the [7.5 continuity plan](docs/continuity-gate.md) for strict review, fresh renders and selective retries of existing runs.
 
-The [revision and take management plan](docs/revision-workflow.md) separates current capabilities from proposed cross-run editing, dependency planning and audio review.
+Use the [7.6 and 7.7 revision CLI](docs/revisions.md) to compare runs, select existing takes, protect a performance and assemble an edit offline. The [revision plan](docs/revision-workflow.md) describes the wider roadmap.
 
 [Timed dialogue, hybrid audio and environment review](docs/dialogue-and-environment.md)
 
@@ -46,6 +46,10 @@ video-factory render examples/short.json
 ```
 
 `doctor` checks local prerequisites and the MCP tools. `validate` and `plan` work offline. Live model validation runs immediately before submission. See the [verification record](docs/verification.md) for test limits.
+
+## Write a scenario from a plot
+
+`scenario-writer` turns a plot and pictures of characters and backgrounds into a validated scenario using a local Ollama model. A desktop window for it lives in `ui/` (Rust). See [the guide](docs/scenario-writer.md) (in Russian).
 
 ## Music videos
 

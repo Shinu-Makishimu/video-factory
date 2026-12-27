@@ -12,7 +12,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from video_factory.storage import digest, read, write
 
 from . import UncertainJob
-from .h3 import PROFILE, preflight, validate_timing
+from .h3 import PROFILE, check_resolved, preflight, validate_timing
 from .server import ensure_server
 
 
@@ -139,7 +139,7 @@ class WanGP:
                 ):
                     raise ValueError("Unresolved Ripple guide")
             elif kind == "video":
-                preflight(report, settings, mode)
+                preflight(report, settings, mode, root)
             record = dict(
                 status="submitted",
                 request_id="factory-" + uuid.uuid4().hex,
@@ -202,4 +202,5 @@ class WanGP:
             settings["image_start"] = str(
                 self.submit("image", dict(request["opening"]), folder, None)
             )
+        check_resolved(request, settings)
         return self.submit("video", settings, folder, request["mode"])

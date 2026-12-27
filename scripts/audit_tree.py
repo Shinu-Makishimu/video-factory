@@ -7,10 +7,10 @@ from pathlib import Path
 files = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
 for name in filter(None, files):
     p = Path(name)
-    if (
-        p.suffix not in {".py", ".toml", ".md", ".json", ".yml"}
-        and name != ".gitignore"
-    ):
+    if p.suffix not in {".py", ".toml", ".md", ".json", ".yml", ".rs"} and name not in {
+        ".gitignore",
+        "ui/Cargo.lock",
+    }:
         raise SystemExit(f"Review unrecognized file {name}")
     if p.stat().st_size > 250000:
         raise SystemExit(f"Review large file {name}")

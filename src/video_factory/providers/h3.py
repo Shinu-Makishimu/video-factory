@@ -1,5 +1,10 @@
-from video_factory.continuity import prompt
-from video_factory.storage import DATA, read
+import re
+from pathlib import Path
+
+from PIL import Image
+
+from video_factory.continuity import bindings, prompt
+from video_factory.storage import DATA, digest, read
 
 PROFILE = read(DATA / "configs/h3.json")
 
@@ -213,7 +218,8 @@ def compile_request(scene, assets, g):
         raise ValueError("H3 needs exact frame timing")
     start = scene["starting_frame"]
     strategy = start["strategy"]
-    refs = [assets[r["asset"]] for r in scene["references"]]
+    ordered = bindings(scene)
+    refs = [assets[r["asset"]] for _, r in ordered]
     if strategy == "reference_only" and not refs:
         raise ValueError("References required without a supplied start")
     resolution = f"{width}x{height}"
@@ -260,7 +266,7 @@ def compile_request(scene, assets, g):
         image_start=assets[start["asset"]] if strategy == "provided" else None,
         image_prompt_type="" if strategy == "reference_only" else "S",
         video_prompt_type="I" if refs else "",
-        prompt=prompt(scene),
+        prompt=prompt(scene, ordered),
     )
     validate_timing(settings, g["mode"])
     return dict(
@@ -271,13 +277,67 @@ def compile_request(scene, assets, g):
     )
 
 
-def preflight(report, settings, mode):
+def check_resolved(request, settings):
+    planned = request["settings"]
+    refs = settings["image_refs"]
+    start = settings.get("image_start")
+    offset = int(planned["image_prompt_type"] == "S")
+    if bool(start) != bool(offset) or (
+        planned.get("image_start") and start != planned["image_start"]
+    ):
+        raise ValueError("Missing or conflicting effective opening")
+    labels = re.findall(r"<Picture (\d+)>: ([\w-]+) - ", settings["prompt"])
+    if (
+        refs != planned["image_refs"]
+        or settings["prompt"] != planned["prompt"]
+        or [int(i) for i, _ in labels]
+        != list(range(offset + 1, offset + 1 + len(refs)))
+        or any(
+            role not in {"character", "environment", "prop", "other"}
+            for _, role in labels
+        )
+        or any(
+            not 1 <= int(i) <= len(refs) + offset
+            for i in re.findall(r"<Picture (\d+)>", settings["prompt"])
+        )
+    ):
+        raise ValueError("Invalid ordered picture bindings")
+    if request.get("opening") and request["opening"]["image_refs"] != refs:
+        raise ValueError("Opening references differ from video bindings")
+    hashes = [digest(p) for p in refs]
+    if hashes != request.get("canonical_sha256", hashes):
+        raise ValueError("Changed reference binding")
+    if start:
+        with Image.open(start) as image:
+            image.verify()
+    return dict(opening=digest(start) if start else "not applicable", references=hashes)
+
+
+def located(value, root):
+    """Resolve the provider's @outputs alias so equal files compare equal."""
+    if isinstance(value, list):
+        return [located(v, root) for v in value]
+    if not isinstance(value, str) or root is None:
+        return value
+    if value.startswith("@outputs/"):
+        value = Path(root) / value.removeprefix("@outputs/")
+    return Path(value).resolve()
+
+
+def preflight(report, settings, mode, root=None):
     validate_timing(settings, mode)
     tasks = report.get("tasks", [])
     if len(tasks) != 1:
         raise ValueError("Provider preflight did not report exactly one task")
     task = tasks[0]
     effective = task.get("settings", {})
+    for key in ("image_refs", "image_start"):
+        if key in effective and located(effective[key], root) != located(
+            settings.get(key), root
+        ):
+            raise ValueError("Provider changed binding " + key)
+    if "prompt" in effective and effective["prompt"] != settings.get("prompt"):
+        raise ValueError("Provider changed binding prompt")
     for key in (
         "model_type",
         "resolution",
