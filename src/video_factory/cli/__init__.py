@@ -98,6 +98,9 @@ def main(argv=None):
         p = subs.add_parser(name)
         p.add_argument("scenario", type=Path, nargs="?" if name == "doctor" else None)
         if name == "render":
+            p.add_argument("--fresh", action="store_true")
+            p.add_argument("--continuity", choices=["report", "strict"])
+            p.add_argument("--retries", type=int, default=1)
             p.add_argument("--temporal", choices=["report", "preview"])
         if name == "migrate":
             p.add_argument("target", type=Path)
@@ -118,6 +121,13 @@ def main(argv=None):
     review.add_argument("--choose", choices=["A", "B", "neither"])
     review.add_argument("--note")
     subs.add_parser("status")
+    visual = subs.add_parser("audit-visual")
+    visual.add_argument("run_id")
+    visual.add_argument("--output-dir", help="Private offline HTML review outside runs")
+    revisit = subs.add_parser("revisit")
+    revisit.add_argument("run_id")
+    revisit.add_argument("--continuity", choices=["report", "strict"], default="report")
+    revisit.add_argument("--retries", type=int, default=1)
     for name in ["resume", "rerender"]:
         p = subs.add_parser(name)
         p.add_argument("run_id")
@@ -129,6 +139,10 @@ def main(argv=None):
     try:
         if cmd == "doctor":
             result = doctor(args.scenario)
+        elif cmd == "audit-visual":
+            from video_factory.qa.continuity import audit
+
+            result = audit(args.run_id, args.output_dir)
         elif cmd == "audit-speech":
             from video_factory.qa.speech import audit
 
@@ -157,9 +171,24 @@ def main(argv=None):
 
             result = repair(args.run_id, args.policy, args.budget, args.limit)
         elif cmd == "render":
-            result = execute(args.scenario)
+            result = execute(
+                args.scenario,
+                fresh=args.fresh,
+                continuity_policy=args.continuity,
+                retries=args.retries,
+            )
+        elif cmd == "revisit":
+            result = execute(
+                run_id=args.run_id,
+                revisit=True,
+                continuity_policy=args.continuity,
+                retries=args.retries,
+            )
         else:
             result = execute(run_id=args.run_id, scene=getattr(args, "scene", None))
+        if isinstance(result, dict) and result.get("status") == "blocked":
+            print(json.dumps(result, indent=2))
+            return 2
         if getattr(args, "temporal", None):
             from video_factory.postprocessing.temporal import repair
 

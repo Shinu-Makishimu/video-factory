@@ -1,5 +1,13 @@
 # Roadmap
 
+## 7.5 Generic continuity checks
+
+Follow the [development plan](docs/continuity-gate.md) for reference conflicts, incident summaries, blocking checks, bounded regeneration and historical recovery. Calibrate with varied durations, composition and camera direction before expanding automation to dialogue and identity.
+
+## 7.4 Temporal review
+
+The [temporal workflow](docs/temporal-repair.md) supports bounded local previews and blind review. Keep intentional cuts protected during pixel repair.
+
 ## 7.1 Long H3 scenes
 
 Automatic subdivision, frame continuation, retained references, clip receipts and frame-aligned assembly are implemented.

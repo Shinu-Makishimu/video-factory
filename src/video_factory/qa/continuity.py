@@ -1,0 +1,254 @@
+"""Opt-in continuity review. All frame intervals are half-open."""
+
+import re
+from itertools import groupby
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from video_factory.images import read_image
+from video_factory.providers.vision import frames
+from video_factory.qa import edited
+from video_factory.qa.visual import corners
+from video_factory.storage import digest, environment, read
+
+
+def delta(a, b):
+    return float(np.abs(a.astype(float) - b).mean())
+
+
+def thumbnail(frame):
+    return cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA)
+
+
+def references(unit):
+    cfg = unit.get("visual", {})
+    env = cfg.get("environment_asset")
+    if not env or not unit["request"]:
+        return []
+    ref = corners(read_image(env))
+    settings = unit["request"]["settings"]
+    warnings = []
+    for path in settings.get("image_refs", []) + [settings.get("image_start")]:
+        if not path or path == env:
+            continue
+        image = read_image(path, cv2.IMREAD_UNCHANGED)
+        if image is None or image.ndim != 3 or image.shape[2] != 3:
+            continue
+        score = delta(corners(image), ref)
+        if score > cfg.get("thresholds", {}).get("environment", 45):
+            warnings.append(dict(asset=path, corner_delta=score))
+    return warnings
+
+
+def incidents(findings):
+    rows = []
+
+    def key(f):
+        e = f.get("evidence")
+        return f["check"], (e.get("track") or "") if isinstance(e, dict) else ""
+
+    for (kind, track), group in groupby(sorted(findings, key=key), key):
+        row = None
+        for finding in sorted(group, key=lambda f: f["frames"]):
+            a, b = finding["frames"]
+            if row is None or a > row["frames"][1]:
+                row = dict(
+                    check=kind,
+                    track=track,
+                    frames=[a, b],
+                    peak=0,
+                    count=0,
+                    severity="review",
+                )
+                rows.append(row)
+            row["frames"][1] = max(b, row["frames"][1])
+            row["peak"] = max(row["peak"], finding["score"])
+            row["count"] += 1
+    return rows
+
+
+def sustained(stream, unit, fps):
+    cfg = unit["visual"]
+    # A prop state transition does not reset the environment.
+    resets = set(cfg.get("cuts", []))
+    intervals = [*cfg.get("lighting_changes", []), *unit.get("camera_moves", [])]
+    threshold = cfg.get("thresholds", {}).get("environment", 36)
+    reference = corners(read_image(cfg["environment_asset"]))
+    anchor = None
+    start = None
+    peak = 0
+    rows = []
+
+    def close(end):
+        if start is not None and end - start >= max(2, round(fps * 0.5)):
+            rows.append(
+                dict(
+                    check="environment_loss",
+                    frames=[start, end],
+                    peak=peak,
+                    severity="blocking",
+                )
+            )
+
+    for i, image in stream:
+        skip = any(a <= i <= b for a, b in intervals)
+        if skip or i in resets:
+            close(i)
+            start = anchor = None
+            peak = 0
+            if skip:
+                continue
+        now = corners(image)
+        if anchor is None:
+            anchor = now
+        score = delta(now, reference)
+        # Require both an off-reference palette and a change from the shot.
+        widespread = (
+            np.count_nonzero(np.abs(now - reference).mean(axis=1) > threshold / 2) >= 3
+        )
+        if widespread and score > threshold and delta(now, anchor) > threshold * 0.75:
+            if start is None:
+                start = i
+            peak = max(peak, score)
+        else:
+            close(i)
+            start = None
+            peak = 0
+    if start is not None:
+        close(i + 1)
+    return rows
+
+
+def boundary(before, after, threshold):
+    difference = np.abs(before.astype(float) - after)
+    mean = float(difference.mean())
+    # Compare fixed regions too. A subject can jump while most of the set stays still.
+    tiles = difference.reshape(4, 9, 4, 16, 3).mean(axis=(1, 3, 4))
+    peak = float(tiles.max())
+    if mean > threshold or peak > 2.5 * threshold:
+        return dict(
+            check="same_location_cut",
+            frames=[0, 1],
+            peak=mean,
+            region_peak=peak,
+            region_index=int(tiles.argmax()),
+            severity="review",
+        )
+
+
+def assess(unit, result, src, prior, rate=None):
+    """Use rate for the episode clock. Scene frames keep their own rate."""
+    qa = read(result["qa"])
+    n = qa["frames"]
+    fps = qa["fps"]
+    cfg = unit.get("visual", {})
+    rows = incidents(result.get("findings", []))
+    location = unit.get("expected", {}).get("start", {}).get("location")
+    if (
+        prior is not None
+        and location
+        and location == prior[0]
+        and not unit["expected"].get("changes")
+    ):
+        first = thumbnail(next(frames(src, 0, 1, 1))[1])
+        finding = boundary(
+            prior[1], first, cfg.get("thresholds", {}).get("boundary", 26)
+        )
+        if finding:
+            rows.append(finding)
+    enabled = bool(cfg.get("static") and cfg.get("environment_asset"))
+    if enabled:
+        rows.extend(sustained(frames(src, 0, n, 1), unit, fps))
+    base = unit.get("start_frame", 0) / (rate or fps)
+    for row in rows:
+        row["seconds"] = [round(base + i / fps, 4) for i in row["frames"]]
+    end = unit.get("expected", {}).get("end", {}).get("location")
+    tail = (end, thumbnail(next(frames(src, n - 1, n, 1))[1])) if end else None
+    return dict(
+        incidents=rows,
+        environment_checked=enabled,
+        blocked=any(x["severity"] == "blocking" for x in rows),
+    ), tail
+
+
+def audit(run_id, output_dir=None):
+    """Rescan selected scenes without generation, assembly or receipt writes."""
+    if not re.fullmatch("[a-f0-9]{32}", run_id):
+        raise ValueError("Invalid run ID")
+    folder = environment()["runs"] / run_id
+    status = read(folder / "status.json")
+    if status["status"] not in ("completed", "blocked"):
+        raise ValueError("Run has no finished edit")
+    snapshot = read(folder / "plan.json")
+    if any(digest(path) != sha for path, sha in snapshot["files"].items()):
+        raise ValueError("Inputs changed since render")
+    prior = None
+    scenes = []
+    for unit, entry in zip(
+        snapshot["units"], status.get("scenes", [status]), strict=True
+    ):
+        if entry.get("id", unit["id"]) != unit["id"]:
+            raise ValueError("Mismatched scene receipt")
+        src = Path(edited(entry))
+        report, prior = assess(unit, entry, src, prior, snapshot.get("fps"))
+        scenes.append(
+            dict(
+                id=unit["id"],
+                path=str(src),
+                reference_warnings=references(unit),
+                **report,
+            )
+        )
+    report = dict(
+        run_id=run_id,
+        scenes=scenes,
+        blocking_scenes=[s["id"] for s in scenes if s["blocked"]],
+    )
+    if output_dir is not None:
+        from .replay import export
+
+        report["review"] = export(
+            output_dir, folder, snapshot, status, report, environment().get("outputs")
+        )
+    return report
+
+
+def alternative(unit, attempt):
+    def vary(clip):
+        settings = clip["settings"]
+        return dict(
+            clip,
+            settings=dict(
+                settings, seed=(settings["seed"] + 104729 * attempt) % 2147483647
+            ),
+        )
+
+    changed = dict(unit, request=vary(unit["request"]))
+    if unit.get("continuations"):
+        changed["continuations"] = [vary(c) for c in unit["continuations"]]
+    return changed
+
+
+def eligible(original, candidate):
+    if (
+        candidate["continuity"]["blocked"]
+        or set(candidate.get("unavailable") or {})
+        - set(original.get("unavailable") or {})
+        or candidate.get("alignment")
+    ):
+        return False
+    before, after = [read(x["qa"]) for x in (original, candidate)]
+    if any(before[k] != after[k] for k in ("frames", "fps", "size")) or any(
+        f not in before["flags"] for f in after["flags"]
+    ):
+        return False
+    if any(
+        (k in before) != (k in after) or abs(after.get(k, 0)) > 1 / after["fps"]
+        for k in ("offset", "drift")
+    ):
+        return False
+    return not any(
+        x["check"] == "environment" for x in candidate["continuity"]["incidents"]
+    )

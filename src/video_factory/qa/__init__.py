@@ -4,6 +4,14 @@ import subprocess
 import numpy as np
 
 
+def edited(entry):
+    """Return the clip used in the edit, after lip sync and accepted repairs."""
+    for key in ("selected", "performance", "final", "review_export"):
+        if entry.get(key):
+            return entry[key]
+    raise ValueError("Missing edited clip")
+
+
 def blocks(cmd, size):
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
         while chunk := proc.stdout.read(size):

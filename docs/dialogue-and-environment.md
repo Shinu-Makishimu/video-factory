@@ -1,5 +1,7 @@
 # Timed dialogue and environment review
 
+This page describes default render behavior. [7.5 strict continuity](continuity-gate.md) optionally retries visual failures with alternative seeds. Check native speech again after regeneration.
+
 Scenario v4 supports optional per-line timing. Bind each native dialogue line to one distinct action using `action_id`. The action sets the interval and describes movement. Keep the spoken words only in the dialogue entry. Action order defines playback order. If actors are listed, include the speaker. Use whole-frame boundaries. A generation boundary moves earlier to preserve a spoken action. Split an oversized speech into complete thoughts before planning. Legacy unbound dialogue still uses the earlier timing rules.
 
 ```json

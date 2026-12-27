@@ -1,4 +1,6 @@
-# Verification record
+# Verification
+
+The continuity gate tests cover synthetic 12, 24 and 60 fps intervals, directed camera and lighting changes, prop transitions, regional discontinuities, fresh generation, read-only audit, selective retry, rejection and resume. These tests cannot verify generated dialogue, composition or identity.
 
 ## Level 7.2 local verification
 

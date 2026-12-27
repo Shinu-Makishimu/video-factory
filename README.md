@@ -1,5 +1,7 @@
 # Video Factory
 
+See the [7.5 continuity plan](docs/continuity-gate.md) for strict review, fresh renders and selective retries of existing runs.
+
 [Timed dialogue, hybrid audio and environment review](docs/dialogue-and-environment.md)
 
 Render one JSON scenario into an MP4 with independent H3 scenes, optional last-frame continuation, frame-accurate hard cuts and a continuous MP3 or WAV soundtrack. Projects can run up to 600 seconds. Existing footage can be mixed with generated scenes. InfiniteTalk can animate one singer with fixed or tracked context in selected shots.

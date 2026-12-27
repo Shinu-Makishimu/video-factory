@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_factory.images import read_image, write_image
 from video_factory.planner.temporal import build
 from video_factory.postprocessing import fingerprint, media
 from video_factory.postprocessing.regions import encode
@@ -62,7 +63,7 @@ def motion(x, y):
 
 
 def fit_plate(anchor, asset):
-    plate = cv2.imread(asset)
+    plate = read_image(asset)
     if plate is None:
         raise ValueError("Missing clean plate")
     h, w = anchor.shape[:2]
@@ -199,8 +200,9 @@ def render_edits(src, items, folder, deadline):
         if method == "plate":
             anchor = next(frames(src, row["anchor"], row["anchor"] + 1, 1))[1]
             plate = fit_plate(anchor, row["reference"])
-            cv2.imwrite(str(folder / f"plate-{a}.png"), plate)
-            cv2.imwrite(str(folder / f"anchor-{a}.png"), anchor)
+            for label, still in [("plate", plate), ("anchor", anchor)]:
+                if not write_image(folder / f"{label}-{a}.png", still):
+                    raise OSError("Cannot save plate evidence")
             previous = None
             # Keep the preceding frame for a streaming motion check.
             for i, image in frames(src, a, b, 1):
@@ -212,7 +214,7 @@ def render_edits(src, items, folder, deadline):
                     stats, _, good = motion(image, previous)
                     if np.linalg.norm(stats["camera"]) > 2.5:
                         raise ValueError("Camera motion exceeds plate registration")
-                    if not cv2.imwrite(str(masks / f"{i}-reliable.png"), good * 255):
+                    if not write_image(str(masks / f"{i}-reliable.png"), good * 255):
                         raise OSError("Cannot save flow")
                 previous = image
                 stats.update(
@@ -240,7 +242,7 @@ def render_edits(src, items, folder, deadline):
 
 def save(folder, i, image, mask):
     for name, data in [(f"{i}.png", mask), (f"{i}-edit.png", image)]:
-        if not cv2.imwrite(str(folder / name), data):
+        if not write_image(str(folder / name), data):
             raise OSError("Cannot save edit")
 
 
@@ -254,7 +256,7 @@ def assemble_preview(plan, items, folder, deadline):
             if time.monotonic() > deadline:
                 raise TimeoutError("Repair budget exhausted")
             yield (
-                cv2.imread(str(folder / "masks" / f"{i}-edit.png"))
+                read_image(str(folder / "masks" / f"{i}-edit.png"))
                 if i in allowed
                 else image
             )

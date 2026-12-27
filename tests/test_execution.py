@@ -8,6 +8,7 @@ from test_config import EXAMPLE
 from video_factory.cli import main
 from video_factory.generation import execute
 from video_factory.postprocessing.media import ff
+from video_factory.providers import UncertainJob
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import digest, read, write
 
@@ -55,8 +56,9 @@ def test_unknown_submission(tmp_path):
     client.call = Mock(
         side_effect=[{"settings": {}}, {"valid": True}, TimeoutError("lost response")]
     )
-    with pytest.raises(TimeoutError):
+    with pytest.raises(UncertainJob) as lost:
         client.submit("image", {"image_refs": []}, tmp_path, None)
+    assert isinstance(lost.value.__cause__, TimeoutError)
     with pytest.raises(RuntimeError, match="Uncertain"):
         client.submit("image", {}, tmp_path, None)
     assert client.call.call_count == 3
