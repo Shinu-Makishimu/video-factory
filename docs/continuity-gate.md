@@ -1,5 +1,7 @@
 # 7.5 development plan
 
+For the proposed workflow across multiple runs, see [revision and take management](revision-workflow.md). The [semantic continuity plan](semantic-continuity/plan.md) covers shot evidence and measurement calibration.
+
 ## Operator guide
 
 Use `video-factory audit-visual RUN_ID` for a read-only review of selected scene files. This command never starts WanGP. It rescans background and cut evidence and groups the stored frame findings. Retain the run, cache, QA receipts and original assets. Redirect stdout to a new file to keep an independent report. Check the source of a cut by comparing its incoming frame with the supplied opening image.

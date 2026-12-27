@@ -1,5 +1,7 @@
 # Execution model
 
+The [proposed revision workflow](docs/revision-workflow.md) describes how to preserve authorship and take selection across runs. The execution model below describes current behavior.
+
 The [7.5 continuity workflow](docs/continuity-gate.md) wraps scene finishing and 7.3 inspection before assembly. An optional policy and fresh master variants persist in the run plan. Candidate selection precedes any dependent continuation. Same-location cut warnings remain independent of temporal repair. Historical audits read scene receipts without starting providers.
 
 The CLI reads one v4 document. Environment settings come from a separate trusted local file. A scenario cannot select an interpreter, an MCP endpoint or a shared output root.

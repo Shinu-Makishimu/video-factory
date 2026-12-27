@@ -1,5 +1,17 @@
 # Roadmap
 
+## Proposed levels 7.6 to 8.1
+
+Follow the [revision and take management plan](docs/revision-workflow.md) for scope, dependencies and acceptance tests. These milestones are proposed.
+
+| Level | Deliverable |
+| --- | --- |
+| 7.6 and 7.7 | Compare revisions, select and lock takes, plan dependencies and assemble an offline edit with traceable inputs |
+| 7.8 | Check speech activity, words and speaker evidence across generated and edited footage |
+| 7.9 | Align sound events to reviewed markers and preview local edits |
+| 8.0 | Validate intent before generation and calibrate semantic review |
+| 8.1 | Compare candidates against the approved edit and support rollback |
+
 ## 7.5 Generic continuity checks
 
 Follow the [development plan](docs/continuity-gate.md) for reference conflicts, incident summaries, blocking checks, bounded regeneration and historical recovery. Calibrate with varied durations, composition and camera direction before expanding automation to dialogue and identity.
