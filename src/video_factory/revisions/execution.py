@@ -12,6 +12,7 @@ from video_factory.generation import boundary_image, render_unit
 from video_factory.images import read_image
 from video_factory.postprocessing import Cache, media
 from video_factory.postprocessing import fingerprint as fp
+from video_factory.postprocessing.repair import review as review_visual
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
@@ -19,11 +20,12 @@ from video_factory.qa import continuity, qa
 from video_factory.storage import digest, environment, read, write
 
 from . import check
-from .decisions import component, validate_choice
+from .decisions import catalog, component, state, validate_choice
 from .inventory import parent
 
 
 def verify(doc, snap, rows):
+    doc = dict(doc, takes=catalog(doc))
     roots = [environment()["runs"]]
     assets = set()
     for ref in doc["parents"]:
@@ -51,6 +53,7 @@ def verify(doc, snap, rows):
 
 
 def prepare(doc, snap, rows):
+    doc = dict(doc, takes=catalog(doc))
     result = deepcopy(snap)
     jobs = []
     for row, u in zip(rows, result["units"], strict=True):
@@ -163,6 +166,25 @@ def apply(doc, snap, report, allow_provider):
     return execute(doc, snap, report, None)
 
 
+def media_folder(root, doc):
+    # Approvals change the review record, never the media or its checkpoints.
+    edits = [e for e in doc["decisions"] if e["op"] != "approve"]
+    return root / fp(["visual-review-v2", doc["baseline"], edits])
+
+
+def publish(root, doc, export, rows):
+    key = fp(doc)
+    status = (
+        "APPROVED"
+        if all(r["approval"] == "approved" for r in rows)
+        and not any(e["continuity"]["blocked"] for e in export["scenes"])
+        else "NEEDS_REVIEW"
+    )
+    result = dict(export, revision=key, timeline=rows, approval=status)
+    write(root / key / "export.json", result)
+    return result
+
+
 def execute(doc, snap, report, provider):
     rows = deepcopy(report["timeline"])
     if report["unresolved"]:
@@ -170,14 +192,13 @@ def execute(doc, snap, report, provider):
     verify(doc, snap, rows)
     resolved, jobs = prepare(doc, snap, rows)
     config = environment()
-    key = fp(doc)
     root = config["runs"] / "revisions"
-    folder = root / key
-    receipt = folder / "export.json"
+    folder = media_folder(root, doc)
+    receipt = folder / "media.json"
     if receipt.exists():
         saved = read(receipt)
         if (
-            saved.get("revision") != key
+            saved.get("media_key") != folder.name
             or digest(saved["final"]) != saved["sha256"]
             or any(digest(e["final"]) != e["sha256"] for e in saved["scenes"])
             or any(
@@ -186,20 +207,23 @@ def execute(doc, snap, report, provider):
             )
         ):
             raise ValueError("Changed revision export")
-        return saved
+        for row, prior in zip(rows, saved["timeline"], strict=True):
+            if row["selected"] != prior["selected"] or row["scene"] != prior["scene"]:
+                raise ValueError("Changed revision selection")
+            row["work"] = prior["work"]
+        return publish(root, doc, saved, rows)
     for u, (_, _, reuse) in zip(resolved["units"], jobs, strict=True):
         if u["models"] and not reuse:
             if provider is None:
                 raise ValueError("Model-dependent finishing requires --allow-provider")
             verify_workers(config, u["models"])
         visual = u.get("visual", {})
-        if (
-            provider is None
-            and not reuse
-            and (
-                visual.get("depth")
-                or any("box" not in t for t in visual.get("tracks", []))
-                or any(r["kind"] == "ripple" for r in visual.get("repairs", []))
+        if provider is None and (
+            visual.get("depth")
+            or any("box" not in t for t in visual.get("tracks", []))
+            or (
+                not reuse
+                and any(r["kind"] == "ripple" for r in visual.get("repairs", []))
             )
         ):
             raise ValueError("Visual model work requires --allow-provider")
@@ -211,13 +235,15 @@ def execute(doc, snap, report, provider):
     prior = None
     checkpoint = folder / "progress.json"
     completed = read(checkpoint) if checkpoint.exists() else []
+    takes = catalog(doc)
+    generated = []
     for row, u, (master, native, reuse) in zip(
         rows, resolved["units"], jobs, strict=True
     ):
         opening = None
         mismatch = False
         picture = row["selected"].get("picture")
-        evidence = doc["takes"][picture]["evidence"] if picture else {}
+        evidence = takes[picture]["evidence"] if picture else {}
         if u["previous_frame"]:
             previous = outputs[-1]
             index = int(media.probe(previous)[1]["nb_frames"]) - 1
@@ -296,6 +322,15 @@ def execute(doc, snap, report, provider):
                 qa=str(report_path),
                 manifest=evidence["manifest"],
             )
+            if "visual" in u:
+                # Inspect the retained edit without applying its repairs twice.
+                inspect = dict(u, visual=dict(u["visual"], policy="report"))
+                predecessor = (
+                    outputs[-1]
+                    if u["previous_frame"] and not u.get("expected", {}).get("changes")
+                    else None
+                )
+                review_visual(shared, inspect, src, entry, predecessor)
         else:
             if u["models"] and reuse:
                 verify_workers(config, u["models"])
@@ -309,6 +344,27 @@ def execute(doc, snap, report, provider):
                 cache,
                 master=master,
                 native=native,
+            )
+        if u["request"] and not master:
+            path = Path(entry["master"])
+            parts = ["picture"]
+            if "soundtrack" not in resolved and media.info(path)[4]:
+                parts.append("native")
+            generated.append(
+                dict(
+                    run="revision-" + folder.name,
+                    scene=u["id"],
+                    attempt=0,
+                    path=str(path),
+                    sha256=digest(path),
+                    components=parts,
+                    evidence=dict(
+                        opening_sha256=digest(opening) if opening else None,
+                        manifest=entry["manifest"],
+                    ),
+                    findings=entry.get("findings", []),
+                    verified=True,
+                )
             )
         review, prior = continuity.assess(u, entry, src, prior, resolved.get("fps"))
         if outputs:
@@ -345,9 +401,16 @@ def execute(doc, snap, report, provider):
             e["master_sha256"] and digest(e["master"]) != e["master_sha256"]
         ):
             raise ValueError("Media changed before promotion")
+    if generated:
+        updated = state(doc, snap, generated=generated)["timeline"]
+        verify(doc, check(doc), updated)
+        for row, old in zip(updated, rows, strict=True):
+            row["work"] = old["work"]
+        rows = updated
+        takes = catalog(doc)
     for row, e in zip(rows, entries, strict=True):
         if row["selected"].get("picture") and e["master_sha256"]:
-            take = doc["takes"][row["selected"]["picture"]]
+            take = takes[row["selected"]["picture"]]
             index_key = fp(
                 [
                     row["fingerprints"]["media"],
@@ -367,20 +430,14 @@ def execute(doc, snap, report, provider):
                     explicit="picture" in row["explicit"],
                 ),
             )
-    status = (
-        "APPROVED"
-        if all(r["approval"] == "approved" for r in rows)
-        and not any(e["continuity"]["blocked"] for e in entries)
-        else "NEEDS_REVIEW"
-    )
+    folder = media_folder(root, doc)
     export = dict(
         result,
-        revision=key,
+        media_key=folder.name,
         sha256=digest(result["final"]),
-        approval=status,
         scenes=entries,
         joins=joins,
         timeline=rows,
     )
-    write(receipt, export)
-    return export
+    write(folder / "media.json", export)
+    return publish(root, doc, export, rows)

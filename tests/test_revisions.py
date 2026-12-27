@@ -178,6 +178,24 @@ def test_propagation(edit, monkeypatch):
     result = cli("apply-revision", "new.json", "--allow-provider")
     assert fake.calls == [55]
     assert result["timeline"][1]["selected"]["picture"]
+    key = result["timeline"][0]["selected"]["picture"]
+    take = cli("takes", "new.json", "--scene", "a")["takes"][key]
+    assert take["sha256"] == result["scenes"][0]["master_sha256"]
+    assert take["path"] == result["scenes"][0]["master"]
+    assert result["timeline"][0]["selected"]["native"] == key
+    assert cli("apply-revision", "new.json") == result
+    for scene in "abc":
+        cli("approve", "new.json", "--scene", scene, "--note", "reviewed")
+    approved = cli("apply-revision", "new.json")
+    assert approved["approval"] == "APPROVED"
+    assert approved["revision"] != result["revision"]
+    assert approved["final"] == result["final"]
+    assert approved["scenes"] == result["scenes"]
+    assert fake.calls == [55]
+    altered = read("new.json")
+    altered["decisions"][0]["record"]["path"] = "changed.mp4"
+    write("bad.json", altered)
+    cli("apply-revision", "bad.json", error="Invalid generated take")
     cli("revise", a, "job.json", "--parent", b, "--output", "alt.json")
     other = next(
         k
@@ -196,22 +214,47 @@ def test_propagation(edit, monkeypatch):
         "--reason",
         "alt",
     )
+    write("before.json", read("alt.json"))
     result = cli("apply-revision", "alt.json", "--allow-provider")
     assert fake.calls == [55, 2]
     assert result["timeline"][1]["work"] == "resolve new master"
-    cli(
-        "lock",
-        "alt.json",
-        "--scene",
-        "b",
-        "--component",
-        "picture",
-        "--reason",
-        "preserve",
-    )
-    locked = cli("apply-revision", "alt.json")
+    original = result["timeline"][1]["previous"]
+    generated = result["timeline"][1]["selected"]["picture"]
+    assert generated != original
+    choice = ["--scene", "b", "--component", "picture", "--reason", "preserve"]
+    cli("lock", "alt.json", *choice)
+    current = cli("apply-revision", "alt.json")
+    assert current["timeline"][1]["selected"]["picture"] == generated
+    assert not current["joins"][0]["protected_mismatch"]
+    cli("lock", "before.json", *choice)
+    locked = cli("apply-revision", "before.json")
+    assert locked["timeline"][1]["selected"]["picture"] == original
     assert locked["joins"][0]["protected_mismatch"]
     assert fake.calls == [55, 2]
+
+
+def test_retained_visual_findings(tmp_path, monkeypatch, capsys):
+    from test_visual import clip, solid
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VIDEO_FACTORY_CONFIG", raising=False)
+    src = clip(tmp_path, [solid(80 + 24 * (i % 2)) for i in range(25)])
+    scene = dict(
+        id="shot",
+        duration_seconds=1,
+        finish=dict(source=src.name),
+        visual=dict(policy="report", static=True),
+    )
+    write("job.json", dict(version=4, title="Test", duration_seconds=1, scenes=[scene]))
+    parent = execute("job.json", continuity_policy="report")
+    assert parent["continuity"]["incidents"]
+    assert main(["revise", parent["run_id"], "job.json", "--output", "r.json"]) == 0
+    capsys.readouterr()
+    assert main(["apply-revision", "r.json"]) == 0
+    entry = json.loads(capsys.readouterr().out)["scenes"][0]
+    assert "retained" in Path(entry["final"]).parts
+    assert entry["continuity"]["incidents"] == parent["continuity"]["incidents"]
+    assert read(entry["visual_qa"])["findings"] == parent["findings"]
 
 
 def test_binding_order(tmp_path, monkeypatch):

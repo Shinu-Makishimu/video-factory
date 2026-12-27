@@ -106,7 +106,7 @@
         "properties": {
           "run": {
             "type": "string",
-            "pattern": "^[a-f0-9]{32}$"
+            "pattern": "^(?:[a-f0-9]{32}|revision-[a-f0-9]{64})$"
           },
           "scene": {
             "type": "string",
@@ -250,10 +250,14 @@
           "evidence",
           "digests"
         ],
+        "if": {"properties": {"op": {"const": "generated"}}},
+        "then": {"required": ["take", "record"]},
+        "else": {"not": {"required": ["record"]}},
         "properties": {
           "op": {
             "enum": [
               "select",
+              "generated",
               "lock",
               "unlock",
               "approve"
@@ -274,6 +278,9 @@
           "component": {
             "type": "string",
             "minLength": 1
+          },
+          "record": {
+            "$ref": "#/properties/takes/additionalProperties"
           },
           "take": {
             "type": "string",

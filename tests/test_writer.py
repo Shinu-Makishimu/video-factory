@@ -220,6 +220,13 @@ def test_fixes_one_scene_without_rewriting_the_story(server, argv, bad, reason):
     assert reason in server.asked("shots")[1]
 
 
+@pytest.mark.parametrize("duration", [5, 16])
+def test_duration_is_strict_even_on_last_attempt(server, argv, tmp_path, duration):
+    assert writer.main(argv + [f"--duration={duration}", "--attempts=2"]) == 1
+    assert len(server.asked("story")) == 2
+    assert not (tmp_path / "out" / "video.json").exists()
+
+
 def test_fits_a_long_video(server, argv, tmp_path):
     long = changed(
         STORY,

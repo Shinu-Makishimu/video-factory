@@ -31,6 +31,10 @@ The comparison reports half-open frame and sample intervals, work, review needs 
 
 ## Execution and recovery
 
+After a successful generation, `apply-revision` appends a `generated` decision to the private revision file. The new master appears in `takes` and becomes the selected picture. Its native sound follows the picture when the mix uses native audio, unless you selected or locked a separate track. A new picture can invalidate approvals for either neighbor. Review the export before approving those scenes again.
+
+Approval alone reuses the verified export and writes a separate review record. Retained edits undergo visual analysis without repeating repairs. Analysis requiring depth or model-based tracking needs `--allow-provider` on the first pass. The updated workflow uses a new cache key so older reports missing visual findings are recomputed.
+
 The default apply command works offline. If a changed request or model-dependent finish needs inference, review the plan and use `apply-revision private/edit.json --allow-provider`. Generated footage needs review. Do not resubmit uncertain provider jobs until their receipts are reconciled.
 
 The JSON response points to the final file and QA. Under the configured runs directory, `revisions/<revision digest>/export.json` records scene inputs, action times, join measurements and approval status. Repeat the same command after an interruption. It verifies the selected inputs and completed outputs before reuse. Restore changed or missing evidence, or make a new selection after unlocking. The [schema](../schemas/revision.v1.schema.json) and decision replay guard the record. Rebuild the revision if the scenario, parents or tool configuration change.

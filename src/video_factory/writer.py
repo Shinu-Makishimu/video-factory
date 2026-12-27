@@ -864,7 +864,7 @@ def compose(
         nonlocal accepted, reviews
         check_story(story, pictures, source)
         gap = set_times(story, duration)
-        if gap and not (last and abs(gap) <= duration * 0.25):
+        if gap:
             silent = max(1, math.ceil(abs(gap) / 5))
             raise Rejected(
                 f"История короче ролика на {gap} с. Добавь около {silent} событий без "
@@ -873,8 +873,6 @@ def compose(
                 else f"История длиннее ролика на {-gap} с. Убери или объедини около "
                 f"{silent} событий без речи"
             )
-        if gap:
-            log(f"  длина отличается от заданной на {-gap} с")
         accepted = story
         if reviews > 0 and not last:
             reviews -= 1

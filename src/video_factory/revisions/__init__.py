@@ -9,7 +9,7 @@ from video_factory.planner import plan
 from video_factory.postprocessing import fingerprint
 from video_factory.storage import DATA, environment, read, write
 
-from .decisions import state
+from .decisions import catalog, state
 from .inventory import parent, versions
 from .planning import baseline, build
 
@@ -110,7 +110,7 @@ def dispatch(args):
                     available=Path(v["path"]).is_file(),
                     native_type="mixed" if "native" in v["components"] else None,
                 )
-                for k, v in doc["takes"].items()
+                for k, v in catalog(doc).items()
                 if not args.scene or v["scene"] in ids
             },
             decisions=doc["decisions"],
@@ -121,7 +121,12 @@ def dispatch(args):
         if args.command == "apply-revision":
             from .execution import apply
 
-            return apply(doc, snap, state(doc, snap), args.allow_provider)
+            before = len(doc["decisions"])
+            result = apply(doc, snap, state(doc, snap), args.allow_provider)
+            if len(doc["decisions"]) != before:
+                validate(doc)
+                write(args.revision, doc)
+            return result
         report = state(doc, snap, args)
         validate(doc)
         write(args.revision, doc)

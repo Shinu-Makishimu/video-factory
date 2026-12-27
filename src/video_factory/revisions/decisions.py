@@ -81,7 +81,39 @@ def validate_choice(doc, snap, row, event):
             raise ValueError("Expected a prepared mixed line and matching donor range")
 
 
-def state(doc, snap, args=None):
+def catalog(doc):
+    """Include generated masters without modifying the frozen parent inventory."""
+    takes = dict(doc["takes"])
+    for event in doc["decisions"]:
+        if event["op"] == "generated":
+            record = event["record"]
+            key = fp(record)
+            if (
+                key != event["take"]
+                or key in takes
+                or record["scene"] != event["scene"]
+                or not record["run"].startswith("revision-")
+            ):
+                raise ValueError("Invalid generated take")
+            takes[key] = record
+    return takes
+
+
+def state(doc, snap, args=None, *, generated=()):
+    events = doc["decisions"]
+    prior_count = len(events)
+    for record in generated:
+        events.append(
+            dict(
+                op="generated",
+                scene=record["scene"],
+                take=fp(record),
+                record=record,
+                time=datetime.now(timezone.utc).isoformat(),
+                reason="Resolved master",
+            )
+        )
+    doc = dict(doc, takes=catalog(doc))
     rows = deepcopy(doc["timeline"])
     by_id = {r["scene"]: r for r in rows}
     if list(by_id) != [u["id"] for u in snap["units"]] or len(by_id) != len(rows):
@@ -105,7 +137,6 @@ def state(doc, snap, args=None):
             for k, v in row["selected"].items()
         }
 
-    events = doc["decisions"]
     if args:
         event = dict(
             op=args.command,
@@ -126,10 +157,22 @@ def state(doc, snap, args=None):
         if "take" in event:
             event["sha256"] = doc["takes"][event["take"]]["sha256"]
         events.append(event)
-    for event in events:
+    for index, event in enumerate(events):
         row = by_id[event["scene"]]
         op = event["op"]
-        if op != "approve":
+        if op == "generated":
+            protected = set(row["explicit"]) | set(row["locks"])
+            if "picture" in protected:
+                raise ValueError("Cannot replace protected picture")
+            row["selected"]["picture"] = event["take"]
+            if "native" not in protected:
+                row["selected"].pop("native", None)
+                unit = snap["units"][positions[row["scene"]]]
+                if "native" in event["record"]["components"] and unit["finish"].get(
+                    "mix", {}
+                ).get("native"):
+                    row["selected"]["native"] = event["take"]
+        elif op != "approve":
             name = event["component"]
             component(row, name)
             targets = rows if name == "soundtrack" else [row]
@@ -179,7 +222,7 @@ def state(doc, snap, args=None):
                     raise ValueError("No matching lock")
                 del row["locks"][name]
         key = evidence(row)
-        if args and event is events[-1]:
+        if index >= prior_count:
             event.update(evidence=key, digests=hashes(row))
         if event["evidence"] != key or event["digests"] != hashes(row):
             raise ValueError("Decision evidence changed")
