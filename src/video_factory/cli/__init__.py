@@ -94,6 +94,9 @@ def doctor(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="video-factory")
     subs = parser.add_subparsers(dest="command", required=True)
+    from video_factory.revisions import commands, dispatch
+
+    revision_commands = commands(subs)
     for name in ["validate", "plan", "render", "migrate", "doctor"]:
         p = subs.add_parser(name)
         p.add_argument("scenario", type=Path, nargs="?" if name == "doctor" else None)
@@ -137,7 +140,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cmd = args.command
     try:
-        if cmd == "doctor":
+        if cmd in revision_commands:
+            result = dispatch(args)
+        elif cmd == "doctor":
             result = doctor(args.scenario)
         elif cmd == "audit-visual":
             from video_factory.qa.continuity import audit

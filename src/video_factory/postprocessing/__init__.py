@@ -209,6 +209,7 @@ def run(
     document=None,
     pending=False,
     files=None,
+    native_source=None,
 ):
     path = Path(path).resolve()
     import copy
@@ -381,9 +382,9 @@ def run(
             )
     tracks = lines_out.copy()
     if m.get("native", 0):
-        if not a:
+        if not (media.info(native_source)[4] if native_source else a):
             raise ValueError("No native sound")
-        tracks.append(("native", src, {}))
+        tracks.append(("native", native_source or src, {}))
     for i, t in enumerate(effects):
         wav = (
             t["file"]

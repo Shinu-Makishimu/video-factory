@@ -46,6 +46,31 @@ def test_preflight():
         preflight(dict(tasks=[task]), settings, "continuous")
 
 
+def test_preflight_accepts_resolved_output_paths(tmp_path):
+    settings = dict(
+        video_length=481,
+        sliding_window_size=481,
+        sliding_window_overlap=18,
+        image_refs=["@outputs/in/a.png"],
+        image_start="@outputs/in/b.png",
+    )
+    effective = dict(
+        settings,
+        image_refs=[str(tmp_path / "in" / "a.png")],
+        image_start=str(tmp_path / "in" / "b.png"),
+    )
+    task = dict(
+        settings=effective,
+        inputs=[dict(role="image_refs"), dict(role="image_start")],
+        window_plan=dict(total_frames=481, windows=[{}]),
+    )
+    preflight(dict(tasks=[task]), settings, "continuous", tmp_path)
+    for key, other in (("image_refs", ["c.png"]), ("image_start", "c.png")):
+        task["settings"] = dict(effective, **{key: other})
+        with pytest.raises(ValueError, match=key):
+            preflight(dict(tasks=[task]), settings, "continuous", tmp_path)
+
+
 def test_timeline(tmp_path):
     doc = read(EXAMPLE)
     doc["duration_seconds"] = 601

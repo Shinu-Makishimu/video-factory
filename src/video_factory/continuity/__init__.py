@@ -1,19 +1,29 @@
-def prompt(s):
+def bindings(s):
     offset = 1 if s["starting_frame"]["strategy"] != "reference_only" else 0
+    return list(enumerate(s["references"], 1 + offset))
+
+
+def prompt(s, ordered=None):
+    ordered = bindings(s) if ordered is None else ordered
     common = []
-    for i, ref in enumerate(s["references"], 1 + offset):
+    for i, ref in ordered:
         common.append(f"<Picture {i}>: {ref['role']} - {ref['description']}.")
     for name, char in s.get("characters", {}).items():
-        bindings = [
-            f"<Picture {i + offset}>"
-            for i, r in enumerate(s["references"], 1)
+        pictures = [
+            f"<Picture {i}>"
+            for i, r in ordered
             if r["asset"] in char.get("reference_assets", [])
+            and r["role"] == "character"
         ]
+        if set(char.get("reference_assets", [])) - {
+            r["asset"] for _, r in ordered if r["role"] == "character"
+        }:
+            raise ValueError(f"Missing character reference binding for {name}")
         common.append(
             name
             + ": "
             + ", ".join(
-                bindings + ([char["appearance"]] if char.get("appearance") else [])
+                pictures + ([char["appearance"]] if char.get("appearance") else [])
             )
             + "."
         )

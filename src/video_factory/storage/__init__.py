@@ -58,7 +58,17 @@ def environment():
         "font",
         "ripple_calibration",
     }
-    unknown = set(config) - paths - {"endpoint", "installed", "revision", "overrides"}
+    unknown = (
+        set(config)
+        - paths
+        - {
+            "endpoint",
+            "installed",
+            "revision",
+            "overrides",
+            "writer_model",
+        }
+    )
     if unknown:
         raise ValueError(f"Unknown environment settings {unknown}")
     config.setdefault("runs", "runs")
