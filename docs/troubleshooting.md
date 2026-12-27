@@ -8,6 +8,7 @@
 | Provider changed settings | Compare the plan against model, seed, FPS, steps, input roles and effective window count before retrying. |
 | Busy provider or lock | Wait for the coordinating job to finish. Use the same lock path for cooperating clients. |
 | Interrupted request | Read the run's image or video JSON. If submitted, search the provider by request ID. Never blindly resubmit. Automatic recovery accepts returned or saved receipts only. Preserve any recovered output and use a separate source-only scenario if needed. |
+| WanGP job failed | The provider finished the job and reported failure. Fix the cause, then resume. The next attempt submits a new job and keeps the old receipt as video-failed-ID.json or image-failed-ID.json. |
 | Inputs changed | Restore the original bytes for resume or create a new run. Keep old attempts for comparison. |
 | Worker failure | Inspect stage error JSON, metrics and backend log. Verify model files, configured interpreter and local dependencies. |
 | Completed with flags | Inspect flagged times, listen and review identity, pronunciation and articulation. Cuts, lighting effects and silence can be intentional. |

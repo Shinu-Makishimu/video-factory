@@ -11,6 +11,7 @@ from mcp.client.streamable_http import streamablehttp_client
 
 from video_factory.storage import digest, read, write
 
+from . import UncertainJob
 from .h3 import PROFILE, preflight, validate_timing
 from .server import ensure_server
 
@@ -58,6 +59,17 @@ def copy_once(source, target):
         raise RuntimeError(f"Artifact mismatch: {target}")
 
 
+def refused(record):
+    """Recognize a finished job that reported failure. Anything else is ambiguous."""
+    data = record.get("result") or {}
+    return (
+        record["status"] in ("returned", "failed")
+        and (data.get("result") or {}).get("success") is False
+        and data.get("done") is not False
+        and not data.get("waiting_timed_out")
+    )
+
+
 class WanGP:
     def __init__(self, config):
         self.config = config
@@ -77,10 +89,12 @@ class WanGP:
         root = self.config["outputs"]
         log = folder / (kind + ".json")
         target = folder / ("raw.mp4" if kind == "video" else "opening.png")
+        if log.exists() and refused(record := read(log)):
+            # The provider finished this job without output, so a new one is safe.
+            log.replace(log.with_name(f"{kind}-failed-{uuid.uuid4().hex[:10]}.json"))
         if log.exists():
-            record = read(log)
             if record["status"] == "submitted":
-                raise RuntimeError(
+                raise UncertainJob(
                     f"Uncertain job. Reconcile {log} with provider before retry"
                 )
             if record["status"] == "saved":
@@ -132,16 +146,27 @@ class WanGP:
                 settings=settings,
             )
             write(log, record)
-            reply = self.call(
-                "wangp_generate",
-                settings=settings,
-                request_id=record["request_id"],
-                wait=True,
-            )
+            try:
+                reply = self.call(
+                    "wangp_generate",
+                    settings=settings,
+                    request_id=record["request_id"],
+                    wait=True,
+                )
+            except Exception as exc:
+                raise UncertainJob(
+                    f"Uncertain job. Reconcile {log} with provider before retry"
+                ) from exc
             record.update(status="returned", result=reply)
             write(log, record)
         data = record["result"]
-        result = data.get("result", {})
+        if refused(record):
+            record.update(status="failed")
+            write(log, record)
+            raise RuntimeError(
+                f"WanGP job failed: {data['result'].get('errors')}. Resume to retry, see {log}"
+            )
+        result = data.get("result") or {}
         matches = [
             x
             for x in result.get("gallery_items", [])
@@ -150,7 +175,7 @@ class WanGP:
             and (kind != "video" or x.get("role") == "final")
         ]
         if not result.get("success") or len(matches) != 1:
-            raise RuntimeError(f"Failed or ambiguous output: inspect {log}")
+            raise UncertainJob(f"Failed or ambiguous output: inspect {log}")
         src = (root / matches[0]["path"].removeprefix("@outputs/")).resolve()
         if not src.is_relative_to(root):
             raise ValueError("Output outside shared root")

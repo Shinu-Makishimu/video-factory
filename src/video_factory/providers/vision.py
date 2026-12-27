@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_factory.images import write_image
 from video_factory.storage import digest, environment, read, write
 
 from .vision_worker import frames
@@ -91,7 +92,7 @@ def normalize(folder, count, cuts):
         for i in range(a, b):
             m = np.load(folder / f"{i}.npy")
             p = folder / f"{i}.png"
-            if not cv2.imwrite(
+            if not write_image(
                 str(p), np.rint((m - lo) * 65535.0 / (hi - lo)).astype(np.uint16)
             ):
                 raise IOError("Depth write")
@@ -157,7 +158,7 @@ def analyze(folder, src, count, track, files, cuts):
         )
         if boxes and score >= threshold:
             p = folder / f"{i}.png"
-            if not cv2.imwrite(str(p), mask):
+            if not write_image(str(p), mask):
                 raise IOError("Mask write")
             row.update(status="detected", path=p.name, sha256=digest(p))
         else:

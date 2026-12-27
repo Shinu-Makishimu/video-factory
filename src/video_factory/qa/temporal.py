@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from video_factory.audio.master import pcm_hash
+from video_factory.images import read_image
 from video_factory.postprocessing import media
 from video_factory.postprocessing.regions import verify_timeline
 from video_factory.qa import qa
@@ -100,7 +101,7 @@ def verify(folder, plan, items, path, delivery=False):
                 raise ValueError(f"Delivery detail regression at {i}")
             peaks.append(value)
         elif i in allowed:
-            mask = cv2.imread(str(folder / "masks" / f"{i}.png"), 0)
+            mask = read_image(str(folder / "masks" / f"{i}.png"), 0)
             check_mask(a, b, mask)
         elif not np.array_equal(a, b):
             raise ValueError(f"Outside interval at {i}")

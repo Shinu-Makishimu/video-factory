@@ -1,4 +1,8 @@
-# Verification record
+# Verification
+
+Future acceptance criteria are listed in the [revision and take management plan](revision-workflow.md). The results on this page apply only to the checks and versions identified below.
+
+The continuity gate tests cover synthetic 12, 24 and 60 fps intervals, directed camera and lighting changes, prop transitions, regional discontinuities, fresh generation, read-only audit, selective retry, rejection and resume. These tests cannot verify generated dialogue, composition or identity.
 
 ## Level 7.2 local verification
 

@@ -6,8 +6,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_factory.images import read_image
 from video_factory.postprocessing import fingerprint
 from video_factory.providers.vision import crop, frames
+from video_factory.qa import edited
 from video_factory.qa.visual import corners
 from video_factory.storage import digest, read
 
@@ -129,7 +131,7 @@ def plate_loss(src, unit, n, rate):
         return None
     if digest(asset) != cfg.get("sha256"):
         raise ValueError("Stale environment reference")
-    ref = corners(cv2.imread(asset))
+    ref = corners(read_image(asset))
     scores = []
     for _, image in frames(src, 0, n, 1):
         values = corners(image)
@@ -206,7 +208,7 @@ def build(folder):
                 dict(reason="untimed QA", evidence=[flag], status="NEEDS_REVIEW")
             )
     for unit, scene, edit, cut in zip(plan["units"], scenes, edits, cuts, strict=True):
-        src = Path(scene.get("selected", scene.get("performance", scene["final"])))
+        src = Path(edited(scene))
         edit.update(path=str(src), sha256=receipt(src)["sha256"])
         start, stop = edit["output"]
         offset = edit["source"][0]

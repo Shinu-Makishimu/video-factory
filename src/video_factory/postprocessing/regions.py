@@ -7,6 +7,7 @@ from fractions import Fraction
 import cv2
 import numpy as np
 
+from video_factory.images import read_image
 from video_factory.postprocessing import media
 from video_factory.providers.vision import crop, frames, match
 from video_factory.storage import read, write
@@ -124,7 +125,7 @@ def stabilize(src, count, rule, cuts, protected, index=None):
                 if row["status"] != "detected" or len(row["boxes"]) != 1:
                     raise ValueError(f"Missing or ambiguous mask at {i}")
                 box = row["boxes"][0]
-                mask = crop(cv2.imread(str(index.parent / row["path"]), 0), box)
+                mask = crop(read_image(str(index.parent / row["path"]), 0), box)
                 if alpha is not None and alpha.shape != mask.shape:
                     alpha = cv2.resize(alpha, tuple(box[2:]))
             region = crop(image, box)

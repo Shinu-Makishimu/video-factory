@@ -3,8 +3,7 @@
 from math import ceil
 from pathlib import Path
 
-import cv2
-
+from video_factory.images import read_image
 from video_factory.postprocessing import media
 from video_factory.postprocessing.regions import encode
 from video_factory.providers.vision import frames
@@ -70,7 +69,7 @@ def repair(folder, src, count, rule, calibration, provider=None):
     _, fps, w, h, _ = media.info(src)
     if w % 32 or h % 32 or w * h > 2088960 or not fps.is_integer():
         raise ValueError("Unsupported Ripple geometry or fps")
-    still = cv2.imread(rule["reference"])
+    still = read_image(rule["reference"])
     if still is None or still.shape[:2] != (h, w):
         raise ValueError("Edited frame must match source")
 

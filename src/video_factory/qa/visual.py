@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 
+from video_factory.images import read_image
 from video_factory.providers.vision import crop, frames
 from video_factory.storage import read, write
 
@@ -39,7 +40,7 @@ def scan(folder, src, count, unit, paths, errors, predecessor=None):
     thresholds = DEFAULTS | cfg.get("thresholds", {})
     environment = None
     if "environment_asset" in cfg:
-        reference = cv2.imread(cfg["environment_asset"])
+        reference = read_image(cfg["environment_asset"])
         if reference is None:
             raise ValueError("Unreadable environment reference")
         environment = corners(reference)
@@ -52,7 +53,7 @@ def scan(folder, src, count, unit, paths, errors, predecessor=None):
     refs = {}
     for t in cfg.get("tracks", []):
         if "appearance_asset" in t:
-            refs[t["id"]] = appearance(cv2.imread(t["appearance_asset"]))
+            refs[t["id"]] = appearance(read_image(t["appearance_asset"]))
     findings = []
     peaks = {}
     tested = set()
