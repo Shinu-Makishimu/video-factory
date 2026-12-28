@@ -529,6 +529,8 @@ def scenario(doc, shots, keyframes, recordings=None):
             constraints=keep,
             negative_instructions=[*AVOID, *doc.get("avoid", [])],
         )
+        if not moving and "light" not in source:
+            scene["lasting"] = "review" if source.get("set_change") else "strict"
         if sound:
             scene["soundscape"] = sound
         if light := source.get("light", setup.get("light")):

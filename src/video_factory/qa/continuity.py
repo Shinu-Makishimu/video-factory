@@ -9,7 +9,7 @@ import numpy as np
 
 from video_factory.images import read_image
 from video_factory.providers.vision import frames
-from video_factory.qa import edited
+from video_factory.qa import edited, lasting
 from video_factory.qa.visual import corners
 from video_factory.storage import digest, environment, read
 
@@ -243,8 +243,19 @@ def assess(unit, result, src, prior, rate=None):
                     severity="blocking",
                 )
             )
+    policy = None
     if unit.get("held_camera") and (finding := drift(src, n)):
         rows.append(finding)
+    elif (
+        unit.get("held_camera")
+        and unit.get("lasting")
+        and not unit.get("camera_moves")
+        and not cfg.get("lighting_changes")
+        and not cfg.get("cuts")
+        and n >= lasting.MIN_FRAMES
+    ):
+        policy = unit["lasting"]
+        rows.extend(lasting.inspect(src, n, policy))
     enabled = bool(cfg.get("static") and cfg.get("environment_asset"))
     if enabled:
         rows.extend(sustained(frames(src, 0, n, 1), unit, fps))
@@ -256,6 +267,7 @@ def assess(unit, result, src, prior, rate=None):
     return dict(
         incidents=rows,
         environment_checked=enabled,
+        lasting=policy,
         blocked=any(x["severity"] == "blocking" for x in rows),
     ), tail
 

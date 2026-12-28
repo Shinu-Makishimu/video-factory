@@ -1257,6 +1257,9 @@
           "transition": {
             "const": "cut"
           },
+          "lasting": {
+            "enum": ["strict", "review"]
+          },
           "background": {
             "type": "string",
             "description": "With previous_frame, a picture asset of the empty set seen by the same still camera. What did not move is taken from it, so that faults of the picture do not add up from scene to scene."
