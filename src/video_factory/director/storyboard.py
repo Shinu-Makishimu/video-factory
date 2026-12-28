@@ -12,17 +12,27 @@ from .restore import restore
 from .sheet import sheet
 
 STEP = 7919
-RESTORE_VERSION = 4
+RESTORE_VERSION = 5
 
 
-def fit(source, size, folder):
+def fit(source, size, folder, crop=None):
     """Crop a supplied picture to the canvas without distortion."""
-    target = folder / (fingerprint(["fit", digest(source), size]) + ".png")
+    key = ["fit", digest(source), size, *([crop] if crop else [])]
+    target = folder / (fingerprint(key) + ".png")
     if not target.exists():
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / (uuid.uuid4().hex + ".png")
         with Image.open(source) as image:
-            ImageOps.fit(image.convert("RGB"), size, Image.Resampling.LANCZOS).save(tmp)
+            image = image.convert("RGB")
+            if crop:
+                # Fractions refer to the picture as the whole canvas shows it.
+                scale = min(image.width / size[0], image.height / size[1])
+                full = [round(side * scale) for side in size]
+                image = ImageOps.fit(image, full, Image.Resampling.LANCZOS)
+                x, y, part = crop["left"], crop["top"], crop["width"]
+                box = (x, y, x + part, y + part)
+                image = image.crop([round(v * s) for v, s in zip(box, full * 2)])
+            ImageOps.fit(image, size, Image.Resampling.LANCZOS).save(tmp)
         tmp.replace(target)
     return target
 
@@ -92,8 +102,9 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
     frames = {}
     rows = []
     for name, order in orders.items():
-        if "picture" in order:
-            path = fit(order["picture"], size, root / "supplied")
+        if "picture" in order or "crop" in order:
+            source = order.get("picture") or frames[order["base"]]
+            path = fit(source, size, root / "supplied", order.get("crop"))
             answers, unavailable = grade(path, order["check"], config)
             row = dict(
                 path=str(path),

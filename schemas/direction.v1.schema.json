@@ -196,6 +196,18 @@
           "light": {
             "$ref": "#/$defs/text"
           },
+          "crop": {
+            "type": "object",
+            "description": "Cut a closer camera out of the place picture, or out of the set of another setup.",
+            "additionalProperties": false,
+            "required": ["left", "top", "width"],
+            "properties": {
+              "of": { "$ref": "#/$defs/text" },
+              "left": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
+              "top": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
+              "width": { "type": "number", "minimum": 0.2, "maximum": 1 }
+            }
+          },
           "picture": {
             "$ref": "#/$defs/text"
           }

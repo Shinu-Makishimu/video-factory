@@ -164,6 +164,17 @@ def review(doc):
     for name, setup in doc["setups"].items():
         if setup["place"] not in doc["places"]:
             problems.append(f"setup {name}: unknown place {setup['place']}")
+        elif crop := setup.get("crop"):
+            at = f"setup {name}: crop "
+            if max(crop["left"], crop["top"]) + crop["width"] > 1:
+                problems.append(at + "leaves the picture")
+            if "of" in crop:
+                if "crop" in doc["setups"].get(crop["of"], {"crop": 1}):
+                    problems.append(at + "needs a setup that is not a crop itself")
+            elif not (
+                setup.get("picture") or doc["places"][setup["place"]].get("picture")
+            ):
+                problems.append(at + "needs a picture or the name of a setup in of")
     for shot in doc["shots"]:
         name = shot["id"]
         where = f"shot {name}: "
@@ -283,10 +294,24 @@ def review(doc):
 def orders(doc, shots):
     """List keyframes in dependency order. References come before the prompt text."""
     result = {}
-    used = dict.fromkeys(s["setup"] for s in shots)
+    used = {}
+    for shot in shots:
+        # The set a crop is cut from has to be drawn first.
+        source = doc["setups"][shot["setup"]].get("crop", {}).get("of")
+        used.update(
+            dict.fromkeys([source, shot["setup"]] if source else [shot["setup"]])
+        )
     for name in used:
         setup = doc["setups"][name]
         place = doc["places"][setup["place"]]
+        if crop := setup.get("crop"):
+            source = (
+                dict(base="set." + crop["of"])
+                if "of" in crop
+                else dict(picture=setup.get("picture") or place["picture"])
+            )
+            result["set." + name] = dict(source, crop=crop, check=[])
+            continue
         if "picture" in setup:
             result["set." + name] = dict(picture=setup["picture"], check=[])
             continue

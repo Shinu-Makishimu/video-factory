@@ -12,6 +12,8 @@ RECOLOURED = 0.05
 ALIKE = 0.7
 SPECK = 0.04
 WIDEST = 0.8
+# Good edits keep the calmer part of the picture within 11 levels of the base.
+REDRAWN = 12.5
 
 
 def tone(edited, base, still, sigma):
@@ -54,7 +56,7 @@ def without_specks(mask):
 
 
 def restore(base_path, edited_path, target):
-    """Save the composite. Return the changed share, or None if the framing moved."""
+    """Save the composite. Return the changed share, or None if the set was drawn anew."""
     base = read_image(base_path).astype(np.float32)
     edited = read_image(edited_path).astype(np.float32)
     if base.shape != edited.shape:
@@ -64,6 +66,8 @@ def restore(base_path, edited_path, target):
     still = difference <= np.quantile(difference, 0.5)
     matched = tone(edited, base, still, sigma)
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
+    calm = difference <= np.quantile(difference, 0.6)
+    redrawn = float(np.abs(matched - base)[calm].mean()) > REDRAWN
     # An edit also sharpens and invents fine texture. Averaged over a wider area
     # that vanishes, while a new object, another hue or a new light remains.
     wide = np.abs(soft(matched, sigma * 3) - soft(base, sigma * 3)).max(axis=2)
@@ -78,7 +82,8 @@ def restore(base_path, edited_path, target):
     changed = cv2.morphologyEx(changed, cv2.MORPH_CLOSE, disc)
     changed = cv2.dilate(changed, disc)
     share = float(changed.mean())
-    if share > WIDEST:
+    # Patches of a set that was drawn anew never fit, and cut into the characters.
+    if redrawn or share > WIDEST:
         write_image(target, matched.astype(np.uint8))
         return None
     alpha = soft(changed.astype(np.float32), size / 5)[..., None]

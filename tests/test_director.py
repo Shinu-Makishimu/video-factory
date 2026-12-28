@@ -1,6 +1,7 @@
 from copy import deepcopy
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from PIL import Image
@@ -285,6 +286,35 @@ def test_restore_ignores_a_sharpened_texture(tmp_path):
     result = read_image(target)
     assert (result[:, :150] == read_image(tmp_path / "base.png")[:, :150]).all()
     assert result[95, 225, 2] > 180
+
+
+def test_restore_does_not_patch_a_set_drawn_anew(tmp_path):
+    rng = np.random.default_rng(2)
+    for name in ("base", "edited"):
+        noise = cv2.resize(rng.integers(0, 255, (18, 32, 3), np.uint8), (320, 180))
+        write_image(tmp_path / (name + ".png"), noise)
+    target = tmp_path / "out.png"
+    assert restore(tmp_path / "base.png", tmp_path / "edited.png", target) is None
+
+
+def test_a_close_camera_is_cut_from_the_set(doc, tmp_path):
+    wide = np.zeros((360, 640, 3), np.uint8)
+    wide[90:180, 160:320] = 255
+    write_image(tmp_path / "wide.png", wide)
+    crop = dict(left=0.25, top=0.25, width=0.25)
+    path = board.fit(tmp_path / "wide.png", (320, 180), tmp_path / "s", crop)
+    assert read_image(path).shape == (180, 320, 3)
+    assert read_image(path)[5:-5, 5:-5].min() > 250
+    doc["setups"]["close"]["crop"] = dict(crop, of="wide")
+    for shot in doc["shots"]:
+        shot["setup"] = "close"
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert list(keys).index("set.wide") < list(keys).index("set.close")
+    assert keys["set.close"]["base"] == "set.wide"
+    doc["setups"]["close"]["crop"] = dict(crop, left=0.9, of="close")
+    with pytest.raises(ValueError, match="leaves the picture.*not a crop itself"):
+        compiled(doc)
 
 
 def test_restore_keeps_a_new_light_and_drops_specks(tmp_path):
