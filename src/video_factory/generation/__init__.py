@@ -12,6 +12,7 @@ from video_factory import assembly, postprocessing
 from video_factory.assembly.episode import assemble
 from video_factory.audio.master import interval
 from video_factory.director.restore import FILMED, RESTORE_VERSION, restore
+from video_factory.generation import sound
 from video_factory.planner import plan
 from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
@@ -173,6 +174,7 @@ def render_unit(
     finish = dict(unit["finish"])
     request = unit["request"]
     source_hash = None
+    recording = None
     if master:
         finish["source"] = str(master)
     elif request:
@@ -185,6 +187,24 @@ def render_unit(
             request = dict(
                 request, settings=dict(request["settings"], image_start=str(frame))
             )
+        if options := request.get("sound_first"):
+            base = dict(
+                request, settings=dict(request["settings"], seed=options["seed"])
+            )
+            variant = snapshot.get("variants", {}).get(unit["id"])
+            key = postprocessing.fingerprint(
+                [
+                    media_key(unit, base, cache, variant),
+                    unit["id"],
+                    unit["dialogue"],
+                    unit["actions"],
+                ]
+            )
+            drafts = folder.parent / "scene-cache" / key / "drafts"
+            if request["opening"]:
+                request = dict(request, opening_folder=str(drafts))
+            recording = sound.choose(provider, request, unit, shared, drafts)
+            request = sound.bind(request, recording)
         refs = request["settings"]["image_refs"] + [request["settings"]["image_start"]]
         legacy_request = request
         if unit["previous_frame"]:
@@ -237,6 +257,7 @@ def render_unit(
                     path=str(raw),
                     sha256=source_hash,
                     media_key=key,
+                    **({"sound_first": recording} if recording else {}),
                     opening_sha256=digest(opening) if opening else None,
                 ),
             )
@@ -279,11 +300,17 @@ def render_unit(
         else None
     )
     src = review(shared, unit, src, result, predecessor)
+    if recording:
+        result["sound_first"] = recording
     return src, dict(id=unit["id"], master=finish.get("source"), **result)
 
 
 def needs_checks(unit):
     return unit.get("checks") or unit.get("speech_check")
+
+
+def kept(entry):
+    return not entry.get("sound_first", {}).get("fallback", True)
 
 
 def check_scene(src, unit, entry, cache, best=None):
@@ -298,7 +325,11 @@ def check_scene(src, unit, entry, cache, best=None):
         and visual.get("failed_must")
         and (visual["failed_must"], visual["failed_prefer"]) >= best
     )
-    if unit.get("speech_check") and not visual.get("unavailable") and not beaten:
+    if kept(entry):
+        reports["speech"] = sound.verify(
+            entry["master"], unit["request"], entry["sound_first"]
+        )
+    elif unit.get("speech_check") and not visual.get("unavailable") and not beaten:
         reports["speech"] = speech.inspect(entry["master"], unit, config, cache)
     entry.update(reports)
     missing = {k: r["unavailable"] for k, r in reports.items() if r["unavailable"]}
@@ -332,6 +363,8 @@ def rescue(unit, render, current, attempt, take, prior, fps, cache):
         return None
     if review["failed_must"] or review["unavailable"]:
         return None
+    if "sound_first" in take:
+        entry["sound_first"] = take["sound_first"]
     entry["speech"]["removed"] = removed
     return src, entry, tail, review
 
@@ -381,11 +414,18 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             else not report["blocked"]
         )
         review = None
+        reports = {}
         if technical and not report["blocked"] and needs_checks(unit):
             review = check_scene(src, unit, entry, cache, best)
+            reports = review["reports"]
+        elif kept(entry):
+            reports["speech"] = entry["speech"] = sound.verify(
+                entry["master"], unit["request"], entry["sound_first"]
+            )
         babbles = (
             review
             and not review["unavailable"]
+            and not kept(entry)
             and unit.get("dialogue")
             and review["failed_must"]
             and review["failed_must"]
@@ -411,7 +451,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 visual=entry.get("visual_qa"),
                 report=report,
                 eligible=accepted,
-                **(review["reports"] if review else {}),
+                **reports,
             )
         )
         write(receipt, attempts)
@@ -537,6 +577,8 @@ def execute(
                     raise ValueError("Revisit requires a finished run")
                 if "fps" not in snapshot and prior.get("master"):
                     baseline = {k: prior[k] for k in ("master", "sha256")}
+                    if "sound_first" in prior:
+                        baseline["sound_first"] = prior["sound_first"]
                 policy = None
                 run_id = None
             if scene:
@@ -585,20 +627,33 @@ def execute(
             else:
 
                 def single(current, attempt, master=None):
+                    baseline = (
+                        snapshot.get("baseline") if not attempt and not master else None
+                    )
+                    if baseline:
+                        master = Path(baseline["master"])
+                        if digest(master) != baseline["sha256"]:
+                            raise ValueError("Changed prior master")
+                    if (current["request"] or {}).get("sound_first"):
+                        src, entry = render_unit(
+                            snapshot,
+                            folder,
+                            client,
+                            current,
+                            [],
+                            checks_cache,
+                            checks_cache,
+                            master=master,
+                        )
+                        if baseline:
+                            entry["sound_first"] = baseline["sound_first"]
+                        entry.update(sha256=digest(entry["master"]))
+                        return src, entry
                     work = folder if not attempt else folder / f"retry-{attempt}"
                     work.mkdir(exist_ok=True)
                     finish = dict(current["finish"])
                     if current["request"]:
-                        if master:
-                            raw = master
-                        elif not attempt and "baseline" in snapshot:
-                            raw = Path(snapshot["baseline"]["master"])
-                            if digest(raw) != snapshot["baseline"]["sha256"]:
-                                raise ValueError("Changed prior master")
-                        else:
-                            raw = generate_scene(
-                                provider or WanGP(config), current, work
-                            )
+                        raw = master or generate_scene(client, current, work)
                         finish["source"] = str(raw)
                         state.update(master=str(raw), sha256=digest(raw))
                         write(log, state)
@@ -613,6 +668,7 @@ def execute(
                         entry.update(master=str(raw), sha256=digest(raw))
                     return src, entry
 
+                client = provider or WanGP(config)
                 checks_cache = (
                     postprocessing.Cache(root / "scene-cache" / "stages")
                     if needs_checks(unit)

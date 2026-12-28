@@ -150,6 +150,8 @@ def inspect_shot(stills, row, prior, threshold):
             if item["result"] == "conflict":
                 issues.append(dict(stage="direction", field=key))
     if sent.get("receipt"):
+        if not sent["audio"]["matches_plan"]:
+            issues.append(dict(stage="input", field="audio"))
         if sent["prompt_sha256"] != sent["planned_prompt_sha256"]:
             issues.append(dict(stage="input", field="prompt"))
         if (

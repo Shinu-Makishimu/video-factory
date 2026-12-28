@@ -6,7 +6,16 @@ def sentence(text):
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
-def compose(scene, ordered, voices):
+def performance(visible):
+    if not visible:
+        return "is heard off screen and remains outside the picture."
+    return (
+        "is speaking with natural lip movements synchronized to the soundtrack "
+        "only if the design has a mouth."
+    )
+
+
+def compose(scene, ordered, voices, *, kept=False):
     """Describe one take as prose. Pictures and voices get stable numbered names."""
     seconds = scene["duration_seconds"]
     started = scene["starting_frame"]["strategy"] != "reference_only"
@@ -60,7 +69,7 @@ def compose(scene, ordered, voices):
             look = entry.get("appearance", "a voice from outside the picture")
             definitions.append(sentence(f"{name} is heard but never visible: {look}"))
     speakers = list(voices)
-    for i, name in enumerate(voices, 1):
+    for i, name in enumerate(() if kept else voices, 1):
         who = subjects.get(name, name)
         definitions.append(
             f"<Audio {i}> supplies the voice timbre, accent and delivery identity for "
@@ -100,12 +109,12 @@ def compose(scene, ordered, voices):
             "Speech is performed in sync, with natural lip movement only if the "
             "design has a mouth."
         )
-    if lines:
+    if lines and not kept:
         body.append(
             "Only the quoted words are spoken, each line once, with no extra "
             "words before, between or after the lines."
         )
-    elif scene.get("speech_direction"):
+    elif not lines and scene.get("speech_direction"):
         body.append("Nobody speaks.")
     states = dict(scene.get("props", {}))
     for action in scene["actions"]:
@@ -130,26 +139,33 @@ def compose(scene, ordered, voices):
             number = speakers.index(name) + 1
             voice = (
                 f" using the voice identity from <Audio {number}>"
-                if name in voices
+                if name in voices and not kept
                 else ""
+            )
+            delivery = (
+                performance(name in subjects)
+                if kept
+                else f"says exactly, <d>[{line['language']}] {line['text']}</d>"
             )
             body.append(
                 f"{subjects.get(name, name)} (S{number}){voice}, "
-                f"{line.get('emotion', 'natural')}, says exactly, <d>[{line['language']}] {line['text']}</d>"
+                f"{line.get('emotion', 'natural')}, {delivery}"
             )
         elapsed = end
     # Whatever follows the last line may be read aloud: keep it short and visual.
     if line:
         body.append(f"Then {subjects.get(name, name)} falls silent.")
     voiced = ""
-    if lines:
+    if lines and not kept:
         voiced = (
             ". Clean synchronized speech in the quoted lines only, plain location "
             "sound in every pause, no other voices"
         )
-    elif scene.get("speech_direction"):
+    elif not lines and scene.get("speech_direction"):
         voiced = ", no voices"
-    tags = ["reference generation"] + (["audio reference"] if voices else [])
+    tags = ["reference generation"] + (
+        ["audio reference"] if voices and not kept else []
+    )
     return "\n".join(
         [
             *(
@@ -166,7 +182,7 @@ def compose(scene, ordered, voices):
             + (
                 " The dialogue is complete as quoted, with no extra words before or "
                 "after it."
-                if lines
+                if lines and not kept
                 else ""
             ),
             "retention_analysis:",

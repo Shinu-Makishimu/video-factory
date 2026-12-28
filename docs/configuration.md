@@ -16,6 +16,30 @@ Precedence from lowest to highest is [H3 defaults](../configs/h3.json), root `ge
 
 Use `20.041666666666668` seconds for 481 frames. Each continuous H3 request uses a 124 to 481 frame window of the form 5 + 17k. The 737-frame provider request ceiling does not apply to window size. Scenes exceeding 481 frames including any incoming boundary use chained requests with up to 480 retained frames each by default. The next request starts from the last retained frame. Assembly removes that shared frame and matching audio samples, trims padding, then runs scene finishing once. Dialogue quoted in a timed action follows that action. When a line crosses a cut, words are divided in proportion to elapsed action time. Unmatched dialogue is assigned to the first clip. Leave `frame_count` and `window_frames` unset for mixed scene lengths unless you need explicit control. An explicit frame count must equal the retained timeline length. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k up to 120. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
 
+### Запись диалога до съёмки
+
+В сценарии v4 добавьте в `generation` всего фильма, пресета или сцены
+`"dialogue": "sound_first"` и при необходимости `"draft_limit": 6`
+(целое число от 1, по умолчанию 6). Без этого режима съёмка не меняется.
+Реплики остаются в `scenes[].dialogue`. Для них автоматически включается
+`speech_check: "script"`. Нужны те же настройки распознавания речи, что
+и для обычной проверки. Сцены без реплик и с `allow_extra` пропускают запись.
+
+Для одной дорожки нужен один непрерывный запрос H3, до 481 кадра вместе
+с начальным кадром продолжения. Для более длинной сцены разделите её на
+шоты. Сочетания с `sliding_window` и `segmented` отклоняются при планировании.
+В формате `sections` привяжите каждую реплику к действию через `action_id`.
+
+Модель получает проверенную дорожку WAV в режиме `AS` без образцов голосов.
+До сведения и обработки шагов фабрика сравнивает звук мастера с записью
+на оставленном отрезке. В `speech.soundtrack` указаны разница длительности
+в секундах (допуск 0,04), корреляция (от 0,98) и сдвиг в секундах (до 0,01).
+Поле `level_ok` показывает, отличается ли энергия сигнала не более чем на 10 %.
+При совпадении используются наблюдения пробы, при расхождении проверка
+провалена. Если пробы не прошли проверку, фабрика возвращается к обычной
+съёмке. Сбой задания провайдера требует обычного возобновления запуска.
+Сводка проб находится в `sound_first` записи сцены в `status.json`.
+
 ## Storyboard identity checks
 
 Set `"check_identity": true` in `factory.local.json` to enable this experimental

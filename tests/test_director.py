@@ -142,6 +142,22 @@ def test_scenario_plans_offline(doc):
     assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
 
 
+def test_sound_first_is_opt_in(doc):
+    doc.update(dialogue="sound_first", draft_limit=3)
+    loaded, shots, _ = compiled(doc)
+    data = scenario(loaded, shots, frames(orders(loaded, shots)))
+    write("job.json", data)
+    first, *rest = plan("job.json")["units"]
+    request = first["request"]
+    assert request["sound_first"]["limit"] == 3
+    assert "says exactly" in request["settings"]["prompt"]
+    assert (
+        "is speaking with natural lip movements synchronized"
+        in request["sound_first"]["prompt"]
+    )
+    assert all("sound_first" not in u["request"] for u in rest if not u["dialogue"])
+
+
 def test_a_shot_goes_on_after_a_closer_one(doc):
     close = dict(
         id="detail",
