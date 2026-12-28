@@ -116,7 +116,10 @@ def restore(base_path, edited_path, target):
     left = np.abs(soft(quiet, sigma) - soft(base, sigma)).max(axis=2)
     weak = (difference > FAINT) & (left > FAINT)
     reach = round(base.shape[1] * REACH)
-    figure = grown(changed, weak & ((alike < 0.8) | (shift > RECOLOURED / 2)), reach)
+    # Judge the growth on the calmed picture, or stripes made bolder join the figure.
+    differs = likeness(base, quiet, sigma * 2) < 0.8
+    tinted = np.abs(hue(quiet, sigma * 2) - hue(base, sigma * 2)).max(axis=2)
+    figure = grown(changed, weak & (differs | (tinted > RECOLOURED * 0.7)), reach)
     changed = grown(changed, weak, reach)
     size = round(base.shape[1] / 28) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
