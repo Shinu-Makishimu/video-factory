@@ -18,6 +18,7 @@ from video_factory.director import (
 )
 from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
+from video_factory.director.overlays import artwork, composite, font_path
 from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
 from video_factory.generation import anchored, preceding
@@ -472,6 +473,153 @@ def test_identity_calibration(doc, tmp_path, monkeypatch):
         "new/storyboard.json", [dict(id="b.end", path="../yard.png", identities=both)]
     )
     assert calibrate(tmp_path, dict(vision_model="local"))["swapped"] == 0
+
+
+QUAD = [[0.1, 0.1], [0.8, 0.2], [0.7, 0.8], [0.1, 0.9]]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(at=[[0, 0], [1.1, 0], [1, 1], [0, 1]]),
+        dict(at=[QUAD[i] for i in (0, 2, 1, 3)]),
+        dict(at=[[0, 0], [0.001, 0], [0.001, 0.001], [0, 0.001]]),
+        dict(font="missing.ttf"),
+        dict(picture="yard.png"),
+        dict(cut_white=True),
+        dict(wear=1.1),
+        dict(opacity=-1),
+        dict(colour="red"),
+    ],
+)
+def test_bad_overlay(doc, change):
+    doc["setups"]["wide"]["overlays"] = [dict({"text": "A", "at": QUAD}, **change)]
+    with pytest.raises(ValueError, match="overlay|Missing files"):
+        compiled(doc)
+
+
+def test_overlay_library_paths(doc, tmp_path):
+    folder = tmp_path / "library"
+    folder.mkdir()
+    (folder / "face.ttf").write_bytes(font_path({}).read_bytes())
+    layers = [dict(text="Я", font="face.ttf", at=QUAD), dict(picture="a.png", at=QUAD)]
+    doc["setups"]["wide"]["overlays"] = layers
+    write(folder / "shared.json", dict(setups=doc.pop("setups")))
+    doc["library"] = "library/shared.json"
+    with pytest.raises(ValueError, match="Missing files"):
+        compiled(doc)
+    Image.new("RGB", (32, 32)).save(folder / "a.png")
+    loaded, _, _ = compiled(doc)
+    text, picture = loaded["setups"]["wide"]["overlays"]
+    assert Path(text["font"]) == folder / "face.ttf"
+    assert Path(picture["picture"]) == folder / "a.png"
+
+
+def test_cut_white_keeps_enclosed_white_and_alpha(tmp_path):
+    pixels = np.full((24, 24, 4), 255, np.uint8)
+    pixels[4:20, 4:20] = (20, 30, 40, 110)
+    pixels[8:16, 8:16] = 255
+    pixels[6, 6, 3] = 0
+    path = tmp_path / "mark.png"
+    Image.fromarray(pixels).save(path)
+    result = np.asarray(artwork(dict(picture=path, cut_white=True)))
+    assert not result[0, :, 3].any()
+    assert np.array_equal(result[4:20, 4:20], pixels[4:20, 4:20])
+
+
+def test_overlay_cache_and_background(doc, tmp_path, monkeypatch):
+    painter = Painter()
+    setup = doc["setups"]["wide"]
+    restored = []
+
+    def record(base, edit, target):
+        restored.append(base)
+        with Image.open(base) as image:
+            image.save(target)
+
+    monkeypatch.setattr(board, "restore", record)
+
+    def render():
+        loaded, shots, _ = compiled(doc)
+        keys = orders(loaded, shots)
+        paths, rows = board.storyboard(
+            painter, keys, (32, 32), 1, 1, tmp_path / "k", tmp_path, {}
+        )
+        job = scenario(loaded, shots, paths)
+        assert job["assets"][job["scenes"][-1]["background"]] == paths["set.wide"]
+        assert read("storyboard.json")[0]["path"] == paths["set.wide"]
+        return rows[0], paths
+
+    raw, _ = render()
+    setup["overlays"] = [dict(picture="mark.png", at=QUAD)]
+    Image.new("RGB", (24, 24), "red").save("mark.png")
+    first, paths = render()
+    assert first["empty"] == raw["path"] != first["path"]
+    assert restored[-2] == painter.jobs[-2]["image_refs"][0] == first["path"]
+    assert render()[1] == paths
+    Image.new("RGB", (24, 24), "blue").save("mark.png")
+    second, changed = render()
+    assert second["empty"] == first["empty"]
+    assert all(changed[key] != paths[key] for key in paths)
+    assert len(painter.jobs) == 7  # One set and three pairs of edits.
+
+
+def test_supplied_set_and_crop(doc, tmp_path):
+    for shot in doc["shots"]:
+        shot["setup"] = "close"
+    Image.new("RGB", (32, 32), "red").save("red.png")
+    Image.new("RGB", (32, 32), "blue").save("blue.png")
+    doc["setups"]["wide"].update(
+        picture="yard.png", overlays=[dict(picture="red.png", at=QUAD)]
+    )
+    crop = dict(of="wide", left=0.2, top=0.2, width=0.4)
+    doc["setups"]["close"].update(
+        crop=crop, overlays=[dict(picture="blue.png", at=QUAD)]
+    )
+    loaded, shots, _ = compiled(doc)
+    sets = {k: v for k, v in orders(loaded, shots).items() if k.startswith("set.")}
+    paths, rows = board.storyboard(None, sets, (160, 160), 1, 1, tmp_path, tmp_path, {})
+    assert rows[1]["empty"] == str(
+        board.fit(rows[0]["empty"], (160, 160), tmp_path / "supplied", crop)
+    )
+    close = read_image(paths["set.close"])
+    assert close[80, 80, 0] > 140 and close[80, 150, 2] > 140
+    wide = read_image(paths["set.wide"])
+    assert (wide[22, 110] == 128).all() and wide[22, 30, 2] > 140
+
+
+def test_surface_texture_shadow_and_layer_order(tmp_path):
+    wall = np.full((120, 160, 3), 150, np.uint8)
+    wall[::2] = 170
+    source = tmp_path / "wall.png"
+    Image.fromarray(wall).save(source)
+    at = [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]
+    for colour in ("red", "blue"):
+        Image.new("RGB", (40, 40), colour).save(tmp_path / (colour + ".png"))
+    red = dict(picture=tmp_path / "red.png", at=at)
+    blue = dict(picture=tmp_path / "blue.png", at=at, surface="paint", wear=0)
+    paint = read_image(composite(source, [red, blue], tmp_path))
+    sign = read_image(composite(source, [blue, red], tmp_path))
+    assert paint[60, 80, 0] > 200 and sign[60, 80, 2] > 200
+    assert paint[50:70, 80, 0].std() > 5
+    assert sign[50:70, 80, 2].std() < 1
+    assert sign[92, 80].max() < wall[92, 80].min()
+
+
+def test_paint_light_and_repeatability(tmp_path):
+    item = dict(text="СЕВЕР\nЮГ", colour="#ffffff", at=QUAD)
+    for level in (32, 180):
+        path = tmp_path / f"{level}.png"
+        Image.new("RGB", (320, 180), (level,) * 3).save(path)
+        result = read_image(composite(path, [item], tmp_path))
+        again = read_image(composite(path, [item], tmp_path / "again"))
+        assert np.array_equal(result, again)
+        assert result[:85].max() > level + 20 and result[100:].max() > level + 20
+        assert result.max() < 100 if level == 32 else result.max() > 220
+        clean = read_image(composite(path, [dict(item, wear=0)], tmp_path))
+        assert np.count_nonzero(clean != result) > 100
+        off = read_image(composite(path, [dict(item, opacity=0)], tmp_path))
+        assert (off == level).all()
 
 
 def test_restore_keeps_untouched_pixels(tmp_path):

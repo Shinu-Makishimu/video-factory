@@ -7,9 +7,11 @@ from video_factory.configuration import check
 from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
 
+from .overlays import validate
+
 FPS = 24
 GROUPS = ("cast", "places", "props", "setups")
-FILES = ("picture", "voice_sample", "file")
+FILES = ("picture", "voice_sample", "file", "font")
 SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
@@ -17,7 +19,7 @@ LONGEST = 15
 # Of 81 filmed takes with lines, 21 of 24 under 7 s had invented words, 22 of 57 longer ones.
 CHATTY = 7
 PACE = 2.6
-AVOID = ["on-screen text", "extra limbs", "duplicate characters", "cuts", "morphing"]
+AVOID = ["extra limbs", "duplicate characters", "cuts", "morphing"]
 # Whoever is drawn into a set shapes every character placed there later.
 EMPTY = [{"ask": "How many people or characters are in the picture?", "is": 0}]
 MATCH = "match identity, shape, colours and clothing, ignore the picture background and pose"
@@ -164,6 +166,11 @@ def review(doc):
     states = {k: p["starts"] for k, p in doc["props"].items()}
     seen = {}
     for name, setup in doc["setups"].items():
+        for number, layer in enumerate(setup.get("overlays", []), 1):
+            try:
+                validate(layer)
+            except ValueError as exc:
+                problems.append(f"setup {name}: overlay {number}: {exc}")
         if setup["place"] not in doc["places"]:
             problems.append(f"setup {name}: unknown place {setup['place']}")
         elif crop := setup.get("crop"):
@@ -308,6 +315,12 @@ def steady(doc, shots, shot):
     )
 
 
+def decorated(doc, name):
+    setup = doc["setups"][name]
+    parent = setup.get("crop", {}).get("of")
+    return bool(setup.get("overlays") or doc["setups"].get(parent, {}).get("overlays"))
+
+
 def orders(doc, shots):
     """List keyframes in dependency order. References come before the prompt text."""
     result = {}
@@ -345,6 +358,9 @@ def orders(doc, shots):
             f"Lighting: {setup.get('light', 'natural')}. Style: {doc['style']}. No text.",
             check=EMPTY,
         )
+    for name in used:
+        if layers := doc["setups"][name].get("overlays"):
+            result["set." + name]["overlays"] = layers
     for shot in shots:
         identities = {}
         for actor in visible(doc, shot["cast"]):
@@ -395,7 +411,12 @@ def orders(doc, shots):
                 "every object that is not mentioned exactly as they are. "
                 f"New picture: {frame['show']}. "
                 + " ".join(lines)
-                + " Each character appears once. Same softness, contrast and grain as Reference 1. No text.",
+                + " Each character appears once. Same softness, contrast and grain as Reference 1. "
+                + (
+                    "Keep all existing artwork and lettering unchanged. No new text."
+                    if decorated(doc, shot["setup"])
+                    else "No text."
+                ),
                 check=frame.get("check", []),
             )
     return result
@@ -527,7 +548,13 @@ def scenario(doc, shots, keyframes, recordings=None):
             speech_direction=not source.get("allow_unscripted", False),
             speech_check="allow_extra" if source.get("allow_unscripted") else "script",
             constraints=keep,
-            negative_instructions=[*AVOID, *doc.get("avoid", [])],
+            negative_instructions=[
+                "new on-screen text"
+                if decorated(doc, shot["setup"])
+                else "on-screen text",
+                *AVOID,
+                *doc.get("avoid", []),
+            ],
         )
         if not moving and "light" not in source:
             scene["lasting"] = "review" if source.get("set_change") else "strict"

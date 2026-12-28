@@ -8,6 +8,7 @@ from video_factory.postprocessing import fingerprint
 from video_factory.qa import semantic
 from video_factory.storage import digest, read, write
 
+from .overlays import composite
 from .restore import RESTORE_VERSION, restore
 from .sheet import sheet
 
@@ -126,6 +127,7 @@ def draw(provider, order, size, seed, takes, folder, config):
 def storyboard(provider, orders, size, seed, takes, root, target, config):
     """Render keyframes in order. An edited frame waits for the frame it edits."""
     frames = {}
+    empty = {}
     rows = []
     for name, order in orders.items():
         if "picture" in order or "crop" in order:
@@ -153,6 +155,16 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
                 root,
                 config,
             )
+        if "crop" in order and order.get("base") in empty:
+            parent = empty[order["base"]]
+            row["empty"] = str(fit(parent, size, root / "supplied", order["crop"]))
+        if layers := order.get("overlays"):
+            row.setdefault("empty", row["path"])
+            row["path"] = str(
+                composite(row["path"], layers, root / "overlays", row["empty"])
+            )
+        if "empty" in row:
+            empty[name] = row["empty"]
         frames[name] = row["path"]
         checked = bool(row["answers"]) and not row["unavailable"]
         if "identities" in order:
