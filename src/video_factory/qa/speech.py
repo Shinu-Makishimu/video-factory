@@ -1,6 +1,8 @@
 """Native take checks and advisory transcription of completed runs."""
 
 import re
+import subprocess
+import time
 import unicodedata
 from difflib import SequenceMatcher
 from itertools import pairwise
@@ -162,10 +164,86 @@ def listener(config):
     model = Path(config["speech_model"])
     if model.is_dir():
         model /= "model.safetensors"
-    cfg = dict(model=str(model), python=str(config["python"]), device="cpu")
+    cfg = dict(model=str(model), python=str(config["python"]))
     if config.get("speech_packages"):
         cfg["packages"] = str(config["speech_packages"])
     return model, cfg
+
+
+def free_mib():
+    raw = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+        text=True,
+        stderr=subprocess.DEVNULL,
+        timeout=3,
+    )
+    # CUDA ordinals can be remapped. Never budget from a larger neighbour.
+    return min(int(line) for line in raw.splitlines())
+
+
+def choose_device(model, config):
+    # Local Whisper checkpoints may store half precision weights.
+    size = (2 * model.stat().st_size + 1048575) // 1048576
+    needed = size + config.get("speech_reserve_mib", 4096)
+    try:
+        free = free_mib()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "cpu", "GPU memory unknown"
+    return ("cuda" if free >= needed else "cpu"), f"{free} MiB free, need {needed}"
+
+
+def validate(result, spec):
+    if "script" in spec:
+        if not isinstance(result["remove"], list) or not isinstance(
+            result["spans"], list
+        ):
+            raise ValueError("Invalid speech removal")
+        return
+    if not isinstance(result, list) or len(result) != len(spec["slots"]):
+        raise ValueError("Incomplete speech observations")
+    for row in result:
+        if not isinstance(row["spans"], list) or not isinstance(row["heard"], str):
+            raise ValueError("Invalid speech observation")
+        if row["spans"] and not (
+            0 <= row["no_speech"] <= 1 and -float("inf") < row["logprob"] <= 0
+        ):
+            raise ValueError("Invalid speech evidence")
+
+
+def checked(cache, name, key, src, config, cfg, report, **spec):
+    """Probe only on cache misses. Each blocking launch owns its CUDA context."""
+    start = time.monotonic()
+    report.update(device="cache", device_reason="cached observations")
+
+    def make(folder):
+        device, reason = choose_device(Path(cfg["model"]), config)
+        report.update(device=device, device_reason=reason)
+
+        def run(target):
+            work = folder if target == device else folder / "fallback"
+            work.mkdir(exist_ok=True)
+            output = work / "observations.json"
+            options = dict(spec)
+            if "script" in spec:
+                options["batch_size"] = (
+                    config.get("speech_batch_size", 4) if target == "cuda" else 1
+                )
+            hybrid.worker(work, name, dict(cfg, device=target), src, output, **options)
+            validate(read(output), spec)
+            return output
+
+        try:
+            return run(device)
+        except Exception as exc:
+            if device == "cpu":
+                raise
+            report.update(device="cpu", device_reason=f"CUDA failed: {exc}")
+            return run("cpu")
+
+    try:
+        return read(cache.stage(name, key, make))
+    finally:
+        report["seconds"] = round(time.monotonic() - start, 3)
 
 
 def hush(audio, spans, remove, rate=48000):
@@ -211,7 +289,7 @@ def hush(audio, spans, remove, rate=48000):
     return result
 
 
-def clean(src, unit, config, cache):
+def clean(src, unit, config, cache, report=None):
     """Remove words nobody wrote from a take. Return None when that is unsafe."""
     lines = unit.get("dialogue", [])
     languages = {line["language"] for line in lines}
@@ -220,22 +298,27 @@ def clean(src, unit, config, cache):
     model, cfg = listener(config)
     script = " ".join(line["text"] for line in lines)
 
-    def find(folder):
-        output = folder / "surplus.json"
-        hybrid.worker(
-            folder,
-            "surplus",
-            cfg,
-            src,
-            output,
-            script=script,
-            language=next(iter(languages)),
-        )
-        return output
-
-    stat = model.stat()
-    key = [digest(src), script, sorted(languages), cfg, stat.st_mtime_ns, 1]
-    found = read(cache.stage("surplus", key, find))
+    checksum = digest(src)
+    # Keep the historical CPU key for both devices.
+    key = [
+        checksum,
+        script,
+        sorted(languages),
+        dict(cfg, device="cpu"),
+        model.stat().st_mtime_ns,
+        1,
+    ]
+    found = checked(
+        cache,
+        "surplus",
+        key,
+        src,
+        config,
+        cfg,
+        report if report is not None else {},
+        script=script,
+        language=next(iter(languages)),
+    )
     if not found["remove"]:
         return None
 
@@ -253,39 +336,27 @@ def clean(src, unit, config, cache):
             *("-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"),
         )
 
-    return cache.stage("cleaned", [digest(src), found, 2], cut), found["remove"]
+    return cache.stage("cleaned", [checksum, found, 2], cut), found["remove"]
 
 
 def inspect(src, unit, config, cache):
-    report = dict(
-        device="cpu",
-        device_reason="WanGP may retain GPU memory between takes",
-        failed_prefer=0,
-    )
+    report = dict(failed_prefer=0, device=None, seconds=0)
     try:
         model, cfg = listener(config)
         slots = list(windows(unit))
-
-        def make(folder):
-            output = folder / "observations.json"
-            hybrid.worker(folder, "speech", cfg, src, output, slots=slots, gate=True)
-            rows = read(output)
-            if not isinstance(rows, list) or len(rows) != len(slots):
-                raise ValueError("Incomplete speech observations")
-            for row in rows:
-                if not isinstance(row["spans"], list) or not isinstance(
-                    row["heard"], str
-                ):
-                    raise ValueError("Invalid speech observation")
-                if row["spans"] and not (
-                    0 <= row["no_speech"] <= 1 and -float("inf") < row["logprob"] <= 0
-                ):
-                    raise ValueError("Invalid speech evidence")
-            return output
-
         stat = model.stat()
-        key = [digest(src), slots, cfg, stat.st_size, stat.st_mtime_ns, 1]
-        result = grade(unit, read(cache.stage("speech", key, make)))
+        key = [
+            digest(src),
+            slots,
+            dict(cfg, device="cpu"),
+            stat.st_size,
+            stat.st_mtime_ns,
+            1,
+        ]
+        rows = checked(
+            cache, "speech", key, src, config, cfg, report, slots=slots, gate=True
+        )
+        result = grade(unit, rows)
         return dict(
             report, **result, failed_must=int(not result["passed"]), unavailable=None
         )

@@ -115,6 +115,8 @@
           "type": "integer",
           "minimum": 1
         },
+        "dialogue": {"const": "sound_first"},
+        "draft_limit": {"type": "integer", "minimum": 1},
         "window_overlap": {
           "type": "integer",
           "minimum": 1,
@@ -178,6 +180,8 @@
             "type": "integer",
             "minimum": 1
           },
+          "dialogue": {"const": "sound_first"},
+          "draft_limit": {"type": "integer", "minimum": 1},
           "window_overlap": {
             "type": "integer",
             "minimum": 1,
@@ -385,6 +389,8 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "dialogue": {"const": "sound_first"},
+              "draft_limit": {"type": "integer", "minimum": 1},
               "window_overlap": {
                 "type": "integer",
                 "minimum": 1,

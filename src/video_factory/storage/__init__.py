@@ -80,6 +80,9 @@ def environment():
         or not config["vision_model"].strip()
     ):
         raise ValueError("Expected a nonempty vision_model string")
+    for key, minimum in (("speech_reserve_mib", 0), ("speech_batch_size", 1)):
+        if key in config and (type(config[key]) is not int or config[key] < minimum):
+            raise ValueError(f"Expected integer {key} >= {minimum}")
     paths = {
         "outputs",
         "runs",
@@ -104,6 +107,8 @@ def environment():
             "overrides",
             "writer_model",
             "vision_model",
+            "speech_reserve_mib",
+            "speech_batch_size",
             "vision_endpoint",
             "check_identity",
         }

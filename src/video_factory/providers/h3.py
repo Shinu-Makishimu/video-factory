@@ -126,6 +126,15 @@ def compile_clips(scene, assets, g):
     ):
         raise ValueError("speech_direction requires action_id on every line")
     needed = total + int(continued)
+    if g.get("dialogue") == "sound_first":
+        if g["mode"] != "continuous" or needed > MAX_WINDOW:
+            raise ValueError(
+                "sound_first requires a single continuous H3 window (up to 481 frames)"
+            )
+        if scene.get("prompt_format") == "sections" and any(
+            "action_id" not in line for line in scene["dialogue"]
+        ):
+            raise ValueError("sound_first sections require action_id on every line")
     windows = list(
         speech_windows(
             scene, fps, needed if needed <= MAX_WINDOW else window - 1, total
@@ -304,18 +313,53 @@ def compile_request(scene, assets, g):
     if ending:
         settings.update(image_end=assets[ending["asset"]], image_prompt_type="SE")
     validate_timing(settings, g["mode"])
-    return dict(
+    request = dict(
         settings=settings,
         opening=opening,
         mode=g["mode"],
         native_audio=g["native_audio"],
     )
+    if g.get("dialogue") == "sound_first":
+        request["sound_first"] = dict(
+            prompt=write_prompt(scene, ordered, voices, kept=True),
+            limit=g.get("draft_limit", 6),
+            seed=g["seed"],
+        )
+    return request
+
+
+def audio_mode(settings):
+    flags = settings.get("audio_prompt_type", "")
+    if any(
+        k.startswith("audio_guide") and k not in AUDIO_GUIDES and v
+        for k, v in settings.items()
+    ):
+        raise ValueError("Unexpected audio guide")
+    guides = [k for k in AUDIO_GUIDES if settings.get(k)]
+    if flags == "AS":
+        if (
+            guides != ["audio_guide"]
+            or Path(settings["audio_guide"]).suffix.lower() != ".wav"
+        ):
+            raise ValueError("AS requires exactly one WAV audio_guide")
+    elif flags != "ABD"[: len(guides)] or guides != list(AUDIO_GUIDES[: len(guides)]):
+        raise ValueError("Invalid audio_prompt_type or audio guides")
+    return flags
 
 
 def check_resolved(request, settings):
     planned = request["settings"]
     audio = request.get("audio_sha256", {})
-    flags = "ABD"[: len(audio)]
+    kept = request.get("kept_sha256")
+    flags = "AS" if kept else "ABD"[: len(audio)]
+    if kept and (
+        audio != {"audio_guide": kept}
+        or settings["prompt"] != request.get("sound_first", {}).get("prompt")
+    ):
+        raise ValueError("Changed kept audio or prompt")
+    audio_mode(settings)
+    if set(audio) != set(AUDIO_GUIDES[: len(audio)]):
+        raise ValueError("Invalid audio hashes")
     if any(s.get("audio_prompt_type", "") != flags for s in (planned, settings)):
         raise ValueError("Changed audio prompt type")
     for i, key in enumerate(AUDIO_GUIDES):
@@ -411,7 +455,12 @@ def preflight(report, settings, mode, root=None):
         if effective.get(key) != settings.get(key):
             raise ValueError("Provider changed requested " + key)
     inputs = task.get("inputs", [])
-    flags = settings.get("audio_prompt_type", "")
+    flags = audio_mode(settings)
+    if any(
+        x.get("role", "").startswith("audio_guide") and x["role"] not in AUDIO_GUIDES
+        for x in inputs
+    ):
+        raise ValueError("Unexpected provider audio guide")
     if (
         effective.get("audio_prompt_type", "") != flags
         or task.get("active_modes", {}).get("audio_prompt_type", flags) != flags
@@ -435,6 +484,7 @@ def preflight(report, settings, mode, root=None):
         ):
             if not expected.is_file() or digest(expected) != expected.stem:
                 raise ValueError("Changed staged audio binding " + key)
+    audio_mode(effective)
     if len([x for x in inputs if x.get("role") == "image_refs"]) != len(
         settings.get("image_refs") or []
     ):

@@ -80,7 +80,7 @@ def step_slots(scene, speech):
         start = end
 
 
-def unit(doc, scene, path, assets, files):
+def unit(doc, scene, path, assets, files, speech=None):
     duration = scene["duration_seconds"]
     finish = dict(version=3, **scene.get("finish", {}))
     lip = finish.get("lip_sync", {})
@@ -120,6 +120,8 @@ def unit(doc, scene, path, assets, files):
                     )
         scene["_episode"] = len(doc["scenes"]) > 1 or "soundtrack" in doc
         validate_actions(scene)
+        if not scene.get("dialogue") or speech == "allow_extra":
+            g.pop("dialogue", None)
         clips = compile_clips(scene, assets, g)
         for clip in clips:
             for key in AUDIO_GUIDES:
@@ -312,7 +314,9 @@ def plan(path):
                 expected = resolve(doc, scene, state, assets)
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
-            item = unit(doc, scene, path, assets, files)
+            item = unit(doc, scene, path, assets, files, speech)
+            if (item["request"] or {}).get("sound_first"):
+                speech = "script"
             if steps := list(step_slots(scene, speech)):
                 item["steps"] = steps
             if scene.get("prompt_format") == "sections" and not any(

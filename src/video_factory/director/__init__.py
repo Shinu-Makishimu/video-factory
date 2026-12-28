@@ -648,6 +648,7 @@ def scenario(doc, shots, keyframes, recordings=None):
             height=height,
             aspect_ratio=doc.get("format", "16:9"),
             seed=doc["seed"],
+            **{k: doc[k] for k in ("dialogue", "draft_limit") if k in doc},
         ),
         scenes=scenes,
     )

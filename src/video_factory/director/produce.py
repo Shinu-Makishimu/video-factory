@@ -163,10 +163,18 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         failed_checks=failed_checks(state, shots[0]["id"]),
         speech_cleaned=[
             s["id"]
-            for s in state.get("scenes", [])
+            for s in state.get("scenes", [state] if "sound_first" in state else [])
             if any(a.get("cleaned") for a in s.get("attempts", []))
+            or s.get("speech", {}).get("removed")
         ],
     )
+    recordings = {
+        s.get("id", shots[0]["id"]): s["sound_first"]
+        for s in state.get("scenes", [state])
+        if "sound_first" in s
+    }
+    if recordings:
+        result["sound_first"] = recordings
     # Raising a film of bare room tone would only amplify its noise.
     if "music" in doc or any("say" in b for s in shots for b in s["beats"]):
         film = score(doc, film, folder)

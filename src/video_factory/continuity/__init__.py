@@ -1,3 +1,8 @@
+import re
+
+from .sections import performance
+
+
 def bindings(s):
     # Providers number the start, then the end, then the ordered references.
     offset = int(s["starting_frame"]["strategy"] != "reference_only")
@@ -24,11 +29,14 @@ def speech_direction(actions):
     )
 
 
-def prompt(s, ordered=None, voices=None):
+def prompt(s, ordered=None, voices=None, *, kept=False):
     speakers = list(voices or ())
 
     def spoken(line):
         name = line["speaker"]
+        if kept:
+            visible = bool(s["characters"][name].get("reference_assets"))
+            return f"{name} ({line.get('emotion', 'natural')}) {performance(visible)}"
         if name not in speakers:
             speakers.append(name)
         number = speakers.index(name) + 1
@@ -81,7 +89,7 @@ def prompt(s, ordered=None, voices=None):
         common.append("Constraints: " + "; ".join(s["constraints"]) + ".")
     if s.get("negative_instructions"):
         common.append("Avoid: " + "; ".join(s["negative_instructions"]) + ".")
-    if s.get("speech_direction"):
+    if s.get("speech_direction") and not kept:
         common.append(speech_direction(s["actions"]))
     states = dict(s.get("props", {}))
     elapsed = 0
@@ -90,11 +98,17 @@ def prompt(s, ordered=None, voices=None):
         before = dict(states)
         for key, change in a.get("transitions", {}).items():
             states[key] = change["to"]
-        bits = [a["action"]]
+        action = a["action"]
+        if kept:
+            for text in (
+                line["text"] for line in s["dialogue"] if "action_id" not in line
+            ):
+                action = re.sub(r"(?<!\w)" + re.escape(text) + r"(?!\w)", "", action)
+        bits = [action]
         if line := a.get("_speech"):
             bits.append(
                 spoken(line)
-                if voices
+                if voices or kept
                 else f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
             )
         for label, key in [
@@ -147,11 +161,11 @@ def prompt(s, ordered=None, voices=None):
     for line in s.get("dialogue", []):
         if "action_id" in line:
             continue
-        if voices:
+        if voices or kept:
             temporal += " " + spoken(line)
             continue
         temporal += f" {line['speaker']} ({line['language']}, {line.get('emotion', '')}): {line['text']}"
-    if not voices:
+    if not voices or kept:
         return temporal
     definitions = []
     retention = []

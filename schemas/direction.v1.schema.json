@@ -12,6 +12,8 @@
     "shots"
   ],
   "properties": {
+    "dialogue": {"const": "sound_first"},
+    "draft_limit": {"type": "integer", "minimum": 1},
     "direction": {
       "const": 1
     },

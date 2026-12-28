@@ -211,8 +211,12 @@ class WanGP:
                 raise ValueError(
                     "Verify opening weights and add qwen_image to installed"
                 )
-            settings["image_start"] = str(
-                self.submit("image", dict(request["opening"]), folder, None)
-            )
+            # Drafts and retakes must all start on the same generated picture.
+            origin = Path(request.get("opening_folder", folder))
+            image = self.submit("image", dict(request["opening"]), origin, None)
+            if origin != folder:
+                copy_once(origin / "image.json", folder / "image.json")
+                copy_once(image, folder / "opening.png")
+            settings["image_start"] = str(image)
         check_resolved(request, settings)
         return self.submit("video", settings, folder, request["mode"])

@@ -172,6 +172,7 @@ def test_samples(job, tmp_path, monkeypatch):
 
     def answer(images, questions, **kw):
         i = int(images[0].stem)
+        assert kw["keep_alive"] == (0 if i == 20 else "5s")
         calls.append((i, len(questions)))
         return [dict(answer=i != 10, reason="Edges visible.") for q in questions]
 

@@ -16,6 +16,30 @@ Precedence from lowest to highest is [H3 defaults](../configs/h3.json), root `ge
 
 Use `20.041666666666668` seconds for 481 frames. Each continuous H3 request uses a 124 to 481 frame window of the form 5 + 17k. The 737-frame provider request ceiling does not apply to window size. Scenes exceeding 481 frames including any incoming boundary use chained requests with up to 480 retained frames each by default. The next request starts from the last retained frame. Assembly removes that shared frame and matching audio samples, trims padding, then runs scene finishing once. Dialogue quoted in a timed action follows that action. When a line crosses a cut, words are divided in proportion to elapsed action time. Unmatched dialogue is assigned to the first clip. Leave `frame_count` and `window_frames` unset for mixed scene lengths unless you need explicit control. An explicit frame count must equal the retained timeline length. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k up to 120. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
 
+### Запись диалога до съёмки
+
+В сценарии v4 добавьте в `generation` всего фильма, пресета или сцены
+`"dialogue": "sound_first"` и при необходимости `"draft_limit": 6`
+(целое число от 1, по умолчанию 6). Без этого режима съёмка не меняется.
+Реплики остаются в `scenes[].dialogue`. Для них автоматически включается
+`speech_check: "script"`. Нужны те же настройки распознавания речи, что
+и для обычной проверки. Сцены без реплик и с `allow_extra` пропускают запись.
+
+Для одной дорожки нужен один непрерывный запрос H3, до 481 кадра вместе
+с начальным кадром продолжения. Для более длинной сцены разделите её на
+шоты. Сочетания с `sliding_window` и `segmented` отклоняются при планировании.
+В формате `sections` привяжите каждую реплику к действию через `action_id`.
+
+Модель получает проверенную дорожку WAV в режиме `AS` без образцов голосов.
+До сведения и обработки шагов фабрика сравнивает звук мастера с записью
+на оставленном отрезке. В `speech.soundtrack` указаны разница длительности
+в секундах (допуск 0,04), корреляция (от 0,98) и сдвиг в секундах (до 0,01).
+Поле `level_ok` показывает, отличается ли энергия сигнала не более чем на 10 %.
+При совпадении используются наблюдения пробы, при расхождении проверка
+провалена. Если пробы не прошли проверку, фабрика возвращается к обычной
+съёмке. Сбой задания провайдера требует обычного возобновления запуска.
+Сводка проб находится в `sound_first` записи сцены в `status.json`.
+
 ## Storyboard identity checks
 
 Set `"check_identity": true` in `factory.local.json` to enable this experimental
@@ -48,8 +72,43 @@ large-v3 `model.safetensors` or the directory containing that file.
 The worker Python needs openai-whisper, PyTorch, NumPy, silero-vad and
 safetensors for those weights. FFmpeg must be on PATH. Optional
 `speech_packages` adds a local package directory to the worker import path.
-Recognition runs offline on CPU because WanGP may keep GPU memory allocated
-between takes. Silent windows skip Whisper inference.
+
+Перед проверкой речи и поиском лишних слов фабрика запрашивает свободную
+память через `nvidia-smi`. Для CUDA нужен удвоенный размер файла весов
+(запас на перевод из FP16 в FP32) плюс `speech_reserve_mib` (по умолчанию
+4096 МиБ). Для нескольких видеокарт берётся минимум. Если данных нет или
+памяти мало, используется CPU. При ошибке CUDA фабрика дожидается выхода
+процесса и повторяет проверку на CPU. На тишине Whisper не загружается.
+
+В отчёте попытки поля `speech.device`, `device_reason` и `seconds`
+описывают проверку вместе с запуском процесса и возможным повтором.
+Для поиска лишних слов те же поля находятся в `speech.isolate`.
+Значение `cache` означает чтение готового результата без запуска процесса.
+Устройство не меняет ключ кэша. Обе ветки используют FP32, одинаковые
+параметры декодирования и пороги. Старые записи CPU остаются пригодными.
+
+При поиске лишних слов CUDA обрабатывает до `speech_batch_size` фрагментов
+одинаковой длительности окна за раз (по умолчанию 4). Значение 1 включает
+поочерёдную обработку, как на CPU. Нормализация каждого фрагмента отдельная.
+Порядок вариантов и выбор первого совпадения сохраняются.
+
+Для проверки после съёмки запустите из корня проекта в окружении фабрики
+с настроенным `factory.local.json`:
+
+```powershell
+$env:PYTHONPATH = "src"
+python scripts/listen_benchmark.py --cpu-batch .\speech.json .\surplus.json .\take.mp4
+```
+
+Укажите свои пути к входным заданиям или дублям. Для видео без задания
+проверяется вся звуковая дорожка с автоопределением языка или с `--language`.
+Для поиска лишних слов нужно задание с полями `script` и `language`.
+Старые файлы `surplus.json` могли содержать только результат поиска.
+Скрипт не использует кэш и не заменяет CUDA на CPU при сбое. Он выводит
+время каждого запуска и все различия, включая дробные оценки. FP32
+не гарантирует побитового совпадения на разном оборудовании. Повторите
+с `--batch-size 1`, чтобы исключить влияние группировки. Флаг `--cpu-batch`
+дополнительно сравнивает пакетную обработку на CPU с поочерёдной.
 
 Add `"speech_check": "script"` to a generated v4 H3 scene to check the native
 master before mixing. Omit the field to skip recognition. Without dialogue,
