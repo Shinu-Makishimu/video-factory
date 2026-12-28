@@ -213,3 +213,23 @@ def test_end_frame_stands_on_the_empty_set(tmp_path, monkeypatch):
     out = read_image(frames["a.end"]).astype(int)
     assert np.abs(out[60:170, 40:140] - 150).max() <= 2
     assert np.abs(out[100, 230] - 150).max() > 60
+
+
+def test_repeated_edit_keeps_the_sharpness_of_the_character(tmp_path):
+    rng = np.random.default_rng(5)
+    base = np.full((220, 340, 3), 150, np.uint8)
+    fur = rng.normal(0, 1, (130, 90, 1))
+    mask = np.zeros(base.shape[:2], np.uint8)
+    paths = [tmp_path / f"{n}.png" for n in ("base", "before", "edit", "result")]
+    write_image(paths[0], base)
+    for path, strength in ((paths[1], 8), (paths[2], 24)):
+        picture = base.copy()
+        picture[40:170, 100:190] = np.clip([70, 90, 60] + fur * strength, 0, 255)
+        write_image(path, picture)
+    mask[40:170, 100:190] = 255
+    restore(paths[0], paths[2], paths[3], mask, before=paths[1])
+    out = read_image(paths[3]).astype(float)
+    assert out[60:150, 120:170].std(axis=(0, 1)).max() < 12
+    restore(paths[0], paths[2], paths[3], mask)
+    out = read_image(paths[3]).astype(float)
+    assert out[60:150, 120:170].std(axis=(0, 1)).max() > 18

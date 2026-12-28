@@ -129,7 +129,9 @@ def draw(provider, order, size, seed, takes, folder, config):
                 if figure is None:
                     restore(order["refs"][0], edited, path)
                 else:
-                    restore(background, edited, path, figure)
+                    source = order["refs"][0]
+                    before = source if source != background else None
+                    restore(background, edited, path, figure, before=before)
         key = fingerprint([digest(path), *policy])
         receipt = dest / f"check-{key[:16]}.json"
         if receipt.exists():

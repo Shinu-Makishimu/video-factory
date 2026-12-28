@@ -8,7 +8,7 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 # Raise it with every change of the result, or caches keep the old pictures.
-RESTORE_VERSION = 13
+RESTORE_VERSION = 14
 CHANGED = 14
 FAINT = 9
 DIM = 5
@@ -59,6 +59,25 @@ def calmed(edited, base, still, sigma):
         rest, wanted = low, low_base
     shift = wanted[still].mean(axis=0) - rest[still].mean(axis=0)
     return np.clip(result + rest + shift, 0, 255)
+
+
+def as_before(image, figure, before, base, sigma):
+    """Give the characters the sharpness they had in the frame this one was edited from."""
+    known = soft(np.abs(before - base), 1.2).max(axis=2) > CHANGED
+    inside = figure > 0
+    # Without enough of both there is nothing to compare.
+    if min(known.mean(), inside.mean()) < 0.001:
+        return image
+    result = np.zeros_like(image)
+    rest, wanted = image, before
+    for step in (0.25, 0.5, 1):
+        low, low_before = soft(rest, sigma * step), soft(wanted, sigma * step)
+        # Medians look at the fur, not at a few hard outlines.
+        now = np.median(np.abs(rest - low)[inside])
+        then = np.median(np.abs(wanted - low_before)[known])
+        result += (rest - low) * float(np.clip(then / max(now, 0.1), 0.25, 1))
+        rest, wanted = low, low_before
+    return np.clip(result + rest, 0, 255)
 
 
 def shaded(base, edited, figure, sigma):
@@ -139,7 +158,7 @@ def silhouette(figure, base, matched, sigma):
     return cv2.morphologyEx(core, cv2.MORPH_CLOSE, disc)
 
 
-def segmented(base, matched, quiet, figure, sigma, target):
+def segmented(base, matched, quiet, figure, sigma, target, before=None):
     core = silhouette(figure, base, matched, sigma)
     # Measure the surroundings without bleeding the figure into the wall.
     free = (1 - core).astype(np.float32)
@@ -168,12 +187,22 @@ def segmented(base, matched, quiet, figure, sigma, target):
     distance = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)
     fade = np.clip(1 - distance / (sigma * 12), 0, 1)[..., None]
     ground = base + fade * (shaded(base, quiet, solid, sigma) - base)
+    if before is not None:
+        matched = as_before(matched, solid, before, base, sigma)
     result = matched * inner + ground * (1 - inner)
     write_image(target, result.round().astype(np.uint8))
     return float(solid.mean())
 
 
-def restore(base_path, edited_path, target, figure=None, *, redrawn_above=REDRAWN):
+def restore(
+    base_path,
+    edited_path,
+    target,
+    figure=None,
+    *,
+    before=None,
+    redrawn_above=REDRAWN,
+):
     """Save the composite. Return the changed share, or None if the set was drawn anew."""
     base = read_image(base_path).astype(np.float32)
     edited = read_image(edited_path).astype(np.float32)
@@ -211,7 +240,9 @@ def restore(base_path, edited_path, target, figure=None, *, redrawn_above=REDRAW
         # A character the model failed to find must not be wiped off the picture.
         found = float(((figure > UNSURE) & (changed > 0)).sum()) / max(changed.sum(), 1)
         if found >= FOUND or not changed.any():
-            return segmented(base, matched, quiet, figure, sigma, target)
+            if before is not None:
+                before = read_image(before).astype(np.float32)
+            return segmented(base, matched, quiet, figure, sigma, target, before)
         logging.warning(f"Segmentation finds {found:.0%} of the change, ignored")
     left = np.abs(soft(quiet, sigma) - soft(base, sigma)).max(axis=2)
     weak = (difference > FAINT) & (left > FAINT)
