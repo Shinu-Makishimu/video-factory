@@ -14,7 +14,7 @@ from video_factory.planner import plan
 from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider, UncertainJob
-from video_factory.providers.h3 import check_resolved
+from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
@@ -119,10 +119,9 @@ def media_key(unit, request, cache, variant):
                 data[field] = dict(
                     value, image_refs=[digest(p) for p in value["image_refs"]]
                 )
-                if value.get("image_start"):
-                    data[field]["image_start"] = digest(value["image_start"])
-                if value.get("image_end"):
-                    data[field]["image_end"] = digest(value["image_end"])
+                for key in ("image_start", "image_end", *AUDIO_GUIDES):
+                    if value.get(key):
+                        data[field][key] = digest(value[key])
         return data
 
     return postprocessing.fingerprint(

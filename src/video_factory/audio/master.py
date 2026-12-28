@@ -7,17 +7,17 @@ from pathlib import Path
 from video_factory.postprocessing import media
 
 
-def measure(path):
+def measure(path, *, check_format=False):
     if path.suffix.lower() not in {".mp3", ".wav"}:
         raise ValueError("Use an MP3 or WAV master")
     try:
-        return decoded_length(path)
+        return decoded_length(path, check_format=check_format)
     except subprocess.CalledProcessError as exc:
         raise ValueError(f"Cannot decode soundtrack {path}") from exc
 
 
-def decoded_length(path):
-    streams = json.loads(
+def decoded_length(path, *, check_format=False):
+    metadata = json.loads(
         subprocess.check_output(
             [
                 "ffprobe",
@@ -26,13 +26,16 @@ def decoded_length(path):
                 "-select_streams",
                 "a:0",
                 "-show_entries",
-                "stream=sample_rate,channels",
+                "stream=sample_rate,channels:format=format_name",
                 "-of",
                 "json",
                 str(path),
             ]
         )
-    )["streams"]
+    )
+    if check_format and metadata["format"]["format_name"] != path.suffix[1:].lower():
+        raise ValueError("Expected WAV or MP3 matching the file extension")
+    streams = metadata["streams"]
     if not streams or streams[0]["channels"] not in (1, 2):
         raise ValueError("Expected mono or stereo soundtrack")
     rate = int(streams[0]["sample_rate"])

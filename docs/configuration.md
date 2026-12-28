@@ -16,6 +16,12 @@ Precedence from lowest to highest is [H3 defaults](../configs/h3.json), root `ge
 
 Use `20.041666666666668` seconds for 481 frames. Each continuous H3 request uses a 124 to 481 frame window of the form 5 + 17k. The 737-frame provider request ceiling does not apply to window size. Scenes exceeding 481 frames including any incoming boundary use chained requests with up to 480 retained frames each by default. The next request starts from the last retained frame. Assembly removes that shared frame and matching audio samples, trims padding, then runs scene finishing once. Dialogue quoted in a timed action follows that action. When a line crosses a cut, words are divided in proportion to elapsed action time. Unmatched dialogue is assigned to the first clip. Leave `frame_count` and `window_frames` unset for mixed scene lengths unless you need explicit control. An explicit frame count must equal the retained timeline length. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k up to 120. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
 
+## Native H3 voice references
+
+Set `characters.<id>.voice_reference` to a WAV or MP3 path relative to the scenario (2 to 15 seconds). Use a clean solo recording. Only supply a voice you have the rights to use.
+
+Each clip uses up to three referenced speakers in order of first native `dialogue` line. Provide at least as many general scene `references` as voices. Start and end pictures do not count. Above 15 seconds combined, WanGP caps each sample at an equal share of 15 seconds. H3 uses the sample for timbre and generates the scripted words.
+
 ## Sound and export
 
 - Scene `dialogue` contains `speaker`, `language`, `text` and optional `emotion`. The speaker names a character. H3 receives prompt direction for native speech and mouth movement. It has no separate speech-alignment guarantee. `native_audio` controls the audio requirement and default mix. Disabling it does not prevent H3 from synthesizing sound.
