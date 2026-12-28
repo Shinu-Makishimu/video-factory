@@ -7,7 +7,12 @@ from PIL import Image
 
 from video_factory.generation import media_key
 from video_factory.planner import plan
-from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved, preflight
+from video_factory.providers.h3 import (
+    AUDIO_GUIDES,
+    check_resolved,
+    preflight,
+    whole_prompt,
+)
 from video_factory.providers.wangp import WanGP
 from video_factory.revisions.planning import inputs
 from video_factory.storage import digest, write
@@ -248,3 +253,11 @@ def test_staging_and_preflight(tmp_path, monkeypatch):
     monkeypatch.setattr(provider, "call", validate)
     with pytest.raises(ValueError, match="audio_guide2"):
         provider.submit("video", settings, tmp_path, "continuous")
+
+
+def test_prompt_reaches_the_provider_whole(tmp_path):
+    settings = build(tmp_path, scenario(tmp_path))["units"][0]["request"]["settings"]
+    assert "\n" in settings["prompt"]
+    whole_prompt(settings)
+    with pytest.raises(ValueError, match="first line"):
+        whole_prompt(dict(settings, multi_prompts_gen_type="W"))

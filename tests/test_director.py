@@ -310,6 +310,23 @@ def test_empty_places_stay_empty(doc):
     assert any("Nobody enters" in c for c in v4["scenes"][0]["constraints"])
 
 
+def prompts(doc):
+    loaded, shots, _ = compiled(doc)
+    write("job.json", scenario(loaded, shots, frames(orders(loaded, shots))))
+    return [u["request"]["settings"]["prompt"] for u in plan("job.json")["units"]]
+
+
+def test_camera_holds_the_keyframe_unless_a_beat_moves_it(doc):
+    still = prompts(doc)
+    assert all("tripod" in text for text in still)
+    # The keyframe has its own framing, naming another one makes the camera move.
+    assert not any("locked" in text for text in still)
+    doc["shots"][0]["beats"][0]["camera"] = "slow push towards the gate"
+    moving = prompts(doc)[0]
+    assert "tripod" not in moving
+    assert "slow push towards the gate" in moving
+
+
 def test_missing_checker_is_not_a_pass(tmp_path, monkeypatch):
     order = {
         "a": dict(refs=[], base=None, prompt="x", check=[{"ask": "?", "is": True}])

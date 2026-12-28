@@ -44,7 +44,7 @@ video-factory direct examples/direction.json --until storyboard
 | `cast` | Герои: `look`, `voice`, `picture`, `voice_sample`. Другой костюм описывается в `looks` и выбирается в шоте через `wear`. `unseen: true` — героя слышно, но не видно |
 | `places` | Места: `look` и `picture` |
 | `props` | Предметы: `look`, `starts` (состояние в начале), `picture` |
-| `setups` | Камеры: `place`, `camera`, `light`. С `picture` готовая картинка становится декорацией |
+| `setups` | Камеры: `place`, `camera`, `light`. С `picture` готовая картинка становится декорацией. `camera` задаёт кадрирование ключевых картинок, в съёмке камера стоит. Движение пишется в `camera` действия |
 | `shots` | Шоты по порядку |
 | `music` | `file` или `prompt`, громкость `level`, `fade_out` |
 | `library` | Файл с общими `cast`, `places`, `props`, `setups` и стилем для сериала. Эпизод может переопределить любую запись |

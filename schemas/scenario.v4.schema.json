@@ -496,6 +496,14 @@
             }
           },
           "speech_check": { "enum": ["script", "allow_extra"] },
+          "prompt_format": {
+            "enum": ["plain", "sections"],
+            "description": "sections writes the six-section reference prompt documented for MiniMax H3. Default: plain."
+          },
+          "soundscape": {
+            "type": "string",
+            "description": "Ambience and physical sounds. Used by prompt_format sections."
+          },
           "speech_direction": {
             "type": "boolean",
             "description": "Include explicit timed speaker, language and silence instructions in each H3 clip."

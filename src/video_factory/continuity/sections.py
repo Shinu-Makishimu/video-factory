@@ -1,0 +1,159 @@
+"""Write the six-section Ref2VA prompt documented for MiniMax H3."""
+
+
+def sentence(text):
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def compose(scene, ordered, voices):
+    """Describe one take as prose. Pictures and voices get stable numbered names."""
+    seconds = scene["duration_seconds"]
+    started = scene["starting_frame"]["strategy"] != "reference_only"
+    anchors = []
+    retention = []
+    if started:
+        anchors.append((0, 1))
+        retention.append(
+            "<Picture 1> (appears in [Shot 1]): fully_preserved - the set, framing, "
+            "light, clothing and place of everything stay as they are."
+        )
+    if "ending_frame" in scene:
+        anchors.append((seconds, 2))
+        retention.append(
+            "<Picture 2> (appears in [Shot 1]): fully_preserved - it is the last "
+            "frame, reached by one continuous movement."
+        )
+    subjects = {}
+    definitions = []
+    owners = {
+        asset: name
+        for name, entry in scene.get("characters", {}).items()
+        for asset in entry.get("reference_assets", [])
+    }
+    labels = {}
+    for i, ref in ordered:
+        # The planner checks this exact binding of every picture.
+        binding = f"<Picture {i}>: {ref['role']} - {ref['description']}"
+        owner = owners.get(ref["asset"], ref["asset"])
+        if owner in labels:
+            definitions.append(sentence(f"{labels[owner]} is also shown in {binding}"))
+            continue
+        label = labels[owner] = f"<Subject {len(labels) + 1}>"
+        name = ""
+        if ref["asset"] in owners:
+            subjects[owner] = label
+            look = scene["characters"][owner].get("appearance")
+            name = f"{owner}, {look}, " if look else f"{owner} "
+        definitions.append(sentence(f"{label} is {name}from {binding}"))
+        retention.append(
+            f"{label} (appears in [Shot 1]): fully_preserved - identity, shape, "
+            "proportions, colours and clothing stay unchanged."
+        )
+    for name, entry in scene.get("characters", {}).items():
+        if name not in subjects:
+            look = entry.get("appearance", "a voice from outside the picture")
+            definitions.append(sentence(f"{name} is heard but never visible: {look}"))
+    speakers = list(voices)
+    for i, name in enumerate(voices, 1):
+        who = subjects.get(name, name)
+        definitions.append(
+            f"<Audio {i}> supplies the voice timbre, accent and delivery identity for "
+            f"{who} (S{i}); its words, timing and background noise are not copied."
+        )
+        retention.append(
+            f"<Audio {i}>: reference - retain only the stable vocal identity for "
+            f"(S{i}); generate the requested words and performance anew."
+        )
+    style = scene.get("visual_style", "natural photography")
+    body = [sentence(f"The target video is one uninterrupted take, {style}")]
+    body.append("[Shot 1]")
+    if started:
+        body.append(
+            "Continue directly from <Picture 1>, preserving its subjects, clothes, "
+            "composition, set and light."
+        )
+    moves = [a["camera"] for a in scene["actions"] if a.get("camera")]
+    if not moves:
+        body.append(
+            "The camera stands on a tripod and keeps exactly this framing until the end."
+        )
+    if not started:
+        # With a starting picture any other description pulls the shot away from it.
+        body.extend(
+            sentence(scene[key]) for key in ("environment", "camera") if scene.get(key)
+        )
+    if scene.get("lighting"):
+        body.append(sentence("Light: " + scene["lighting"]))
+    states = dict(scene.get("props", {}))
+    elapsed = 0
+    spoken = []
+    several = len(scene["actions"]) > 1
+    for action in scene["actions"]:
+        end = elapsed + action["duration_seconds"]
+        if several:
+            body.append(f"From {elapsed:.1f} to {end:.1f} seconds:")
+        body.append(sentence(action["action"]))
+        if action.get("emotion"):
+            body.append(sentence("The mood is " + action["emotion"]))
+        if action.get("camera"):
+            body.append(sentence("Camera: " + action["camera"]))
+        if line := action.get("_speech"):
+            name = line["speaker"]
+            spoken.append(name)
+            if name not in speakers:
+                speakers.append(name)
+            number = speakers.index(name) + 1
+            voice = (
+                f", using the voice identity from <Audio {number}>"
+                if name in voices
+                else ""
+            )
+            body.append(
+                f"{subjects.get(name, name)} says in a {line.get('emotion', 'natural')} "
+                f"voice{voice}, (S{number}) <d>[{line['language']}] {line['text']}</d>"
+            )
+        for key, change in action.get("transitions", {}).items():
+            states[key] = change["to"]
+        elapsed = end
+    body.extend(sentence(f"At the end the {k} is {v}") for k, v in states.items())
+    if any(name in subjects for name in spoken):
+        body.append("Lips move in sync with the spoken line.")
+    if spoken:
+        body.append(
+            "Every line is complete and no other words are spoken. Whoever does not "
+            "speak keeps the mouth closed."
+        )
+    elif scene.get("speech_direction"):
+        body.append("Nobody speaks and all mouths stay closed.")
+    body.extend(sentence(c) for c in scene.get("constraints", []))
+    if avoid := scene.get("negative_instructions"):
+        body.append(sentence("The take is free of " + ", ".join(avoid)))
+    voiced = ""
+    if spoken:
+        voiced = ", and the synchronized spoken lines"
+    elif scene.get("speech_direction"):
+        voiced = ", no voices"
+    tags = ["reference generation"] + (["audio reference"] if voices else [])
+    return "\n".join(
+        [
+            *(
+                f"For the target video, at {at:.2f} seconds into the target video, "
+                f"<Picture {i}> (from [Shot 1]) is fully referenced."
+                for at, i in anchors
+            ),
+            "subject_definitions:",
+            *(definitions or ["N/A"]),
+            "summary:",
+            f"[{' + '.join(tags)}] One continuous {seconds:.1f}-second shot"
+            + (" that starts from <Picture 1>" if started else "")
+            + (" and ends on <Picture 2>." if "ending_frame" in scene else "."),
+            "retention_analysis:",
+            *(retention or ["N/A"]),
+            "detailed_description:",
+            " ".join(body),
+            "overall_soundscape: "
+            + sentence(scene.get("soundscape", "Quiet natural ambience") + voiced),
+            "non_diegetic_music: N/A",
+        ]
+    )

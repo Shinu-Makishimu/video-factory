@@ -4,6 +4,7 @@ from pathlib import Path
 from PIL import Image
 
 from video_factory.continuity import bindings, prompt
+from video_factory.continuity.sections import compose
 from video_factory.storage import DATA, digest, read
 
 PROFILE = read(DATA / "configs/h3.json")
@@ -194,7 +195,7 @@ def compile_clips(scene, assets, g):
         if start:
             cue = f"Continue from <Picture 1> at scene time {start / fps:g} seconds. Times below are local. "
             current = clip["settings"]
-            if current.get("audio_guide"):
+            if "[Shot 1] " in current["prompt"]:
                 current["prompt"] = current["prompt"].replace(
                     "[Shot 1] ", "[Shot 1] " + cue, 1
                 )
@@ -280,6 +281,7 @@ def compile_request(scene, assets, g):
         raise ValueError(
             "H3 needs one reference image per voice reference (start and end excluded)"
         )
+    write_prompt = compose if scene.get("prompt_format") == "sections" else prompt
     settings = dict(
         PROFILE["settings"],
         model_type=g["model"],
@@ -294,7 +296,7 @@ def compile_request(scene, assets, g):
         image_start=assets[start["asset"]] if strategy == "provided" else None,
         image_prompt_type="" if strategy == "reference_only" else "S",
         video_prompt_type="I" if refs else "",
-        prompt=prompt(scene, ordered, voices),
+        prompt=write_prompt(scene, ordered, voices),
     )
     if voices:
         settings.update(zip(AUDIO_GUIDES, voices.values()))
@@ -371,8 +373,16 @@ def located(value, root):
     return Path(value).resolve()
 
 
+def whole_prompt(settings):
+    """Every other provider mode cuts the prompt at line breaks and drops the rest."""
+    kind = settings.get("multi_prompts_gen_type", "FG")
+    if kind != "FG" and "\n" in settings.get("prompt", "").strip():
+        raise ValueError(f"Prompt mode {kind} would film only the first line")
+
+
 def preflight(report, settings, mode, root=None):
     validate_timing(settings, mode)
+    whole_prompt(settings)
     tasks = report.get("tasks", [])
     if len(tasks) != 1:
         raise ValueError("Provider preflight did not report exactly one task")
@@ -396,6 +406,7 @@ def preflight(report, settings, mode, root=None):
         "sliding_window_overlap",
         "video_prompt_type",
         "image_prompt_type",
+        "multi_prompts_gen_type",
     ):
         if effective.get(key) != settings.get(key):
             raise ValueError("Provider changed requested " + key)

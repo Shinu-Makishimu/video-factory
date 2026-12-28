@@ -448,8 +448,6 @@ def scenario(doc, shots, keyframes, recordings=None):
                 "Nobody enters the picture and no hand reaches in, "
                 "every change happens by itself"
             )
-        if sound:
-            keep.append("Sound: " + sound)
         scene = dict(
             id=shot["id"],
             duration_seconds=shot["frames"] / FPS,
@@ -461,6 +459,7 @@ def scenario(doc, shots, keyframes, recordings=None):
             "and framing. Show nothing of the place beyond that picture",
             visual_style=doc["style"],
             camera=setup["camera"],
+            prompt_format="sections",
             props=shot["before"],
             actions=actions,
             speech_direction=not source.get("allow_unscripted", False),
@@ -468,6 +467,8 @@ def scenario(doc, shots, keyframes, recordings=None):
             constraints=keep,
             negative_instructions=[*AVOID, *doc.get("avoid", [])],
         )
+        if sound:
+            scene["soundscape"] = sound
         if "light" in setup:
             scene["lighting"] = setup["light"]
         if shot["continued"]:

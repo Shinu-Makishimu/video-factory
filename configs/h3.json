@@ -21,7 +21,7 @@
     "sample_solver": "euler",
     "flow_shift": 12.0,
     "repeat_generation": 1,
-    "multi_prompts_gen_type": "W",
+    "multi_prompts_gen_type": "FG",
     "skip_steps_cache_type": "",
     "temporal_upsampling": "",
     "spatial_upsampling": "",
