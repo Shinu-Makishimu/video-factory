@@ -168,7 +168,7 @@ fn explains_what_is_missing() {
 fn a_rewritten_plot_can_be_undone() {
     let mut harness = window();
     let app = harness.state_mut();
-    app.plot = "ну там мишка".into();
+    app.plot = "ну там робот".into();
     let args = app.arguments(Task::Rewrite, Path::new("out")).unwrap();
     assert!(args.contains(&"--rewrite".to_owned()));
     assert!(args.last().unwrap().ends_with("rewritten.txt"));
@@ -180,7 +180,7 @@ fn a_rewritten_plot_can_be_undone() {
     assert_eq!(harness.state().plot, "Scene 1");
     shoot(&mut harness, "rewritten.png");
     click(&mut harness, "Вернуть мой текст");
-    assert_eq!(harness.state().plot, "ну там мишка");
+    assert_eq!(harness.state().plot, "ну там робот");
     assert!(harness.state().draft.is_none());
 }
 
@@ -193,7 +193,7 @@ fn edits_are_checked_and_saved() {
     harness.state_mut().ask(&ctx, Next::Open(path.clone()));
     harness.run();
     shoot(&mut harness, "fields.png");
-    let field = harness.get_by_label("Реплика: bear");
+    let field = harness.get_by_label("Реплика: hero");
     field.focus();
     field.type_text("! ");
     harness.run();
@@ -220,7 +220,7 @@ fn edits_are_checked_and_saved() {
             .contains("Не сохранено")
     );
     assert!(harness.state().unsaved());
-    assert_eq!(read()["scenes"][0]["cast"], json!(["bear"]));
+    assert_eq!(read()["scenes"][0]["cast"], json!(["hero"]));
     assert_eq!(std::fs::read_dir(&files.0).unwrap().count(), 1);
 
     harness.state_mut().scenario.as_mut().unwrap().plain = true;
@@ -234,20 +234,20 @@ fn saving_elsewhere_brings_the_pictures() {
     let (pictures, target) = (files.0.join("pictures"), files.0.join("ready"));
     std::fs::create_dir_all(&pictures).unwrap();
     std::fs::create_dir_all(&target).unwrap();
-    for name in ["bear.png", "room.png"] {
+    for name in ["hero.png", "room.png"] {
         files.picture(&format!("pictures/{name}"));
     }
     // Another picture already uses this name in the chosen folder.
-    std::fs::write(target.join("bear.png"), "other").unwrap();
+    std::fs::write(target.join("hero.png"), "other").unwrap();
     let source = files.scenario();
     let mut doc = sample();
     let absolute = pictures.join("room.png");
     doc["assets"] =
-        json!({"bear": "pictures/bear.png", "room": absolute, "twin": "pictures/bear.png"});
-    doc["characters"]["bear"]["reference_assets"] = json!(["bear"]);
+        json!({"hero": "pictures/hero.png", "room": absolute, "twin": "pictures/hero.png"});
+    doc["characters"]["hero"]["reference_assets"] = json!(["hero"]);
     for scene in doc["scenes"].as_array_mut().unwrap() {
         scene["references"] =
-            json!([{"asset": "bear", "role": "character", "description": "Bear"}]);
+            json!([{"asset": "hero", "role": "character", "description": "Hero"}]);
     }
     std::fs::write(&source, doc.to_string()).unwrap();
     let original = std::fs::read(&source).unwrap();
@@ -270,7 +270,7 @@ fn saving_elsewhere_brings_the_pictures() {
     harness.state_mut().save(&ctx, &output, None);
     wait(&mut harness, |app| app.saving.is_none());
     assert!(harness.state().error.is_some());
-    assert_eq!(names(), ["bear.png"]);
+    assert_eq!(names(), ["hero.png"]);
 
     harness.state_mut().scenario.as_mut().unwrap().doc = doc;
     harness.state_mut().save(&ctx, &output, None);
@@ -279,14 +279,14 @@ fn saving_elsewhere_brings_the_pictures() {
     shoot(&mut harness, "exported.png");
     assert_eq!(
         names(),
-        ["bear-2.png", "bear.png", "room.png", "video.json"]
+        ["hero-2.png", "hero.png", "room.png", "video.json"]
     );
     let saved: Value = serde_json::from_slice(&std::fs::read(&output).unwrap()).unwrap();
-    let expected = json!({"bear": "bear-2.png", "room": "room.png", "twin": "bear-2.png"});
+    let expected = json!({"hero": "hero-2.png", "room": "room.png", "twin": "hero-2.png"});
     assert_eq!(saved["assets"], expected);
-    let copy = std::fs::read(target.join("bear-2.png")).unwrap();
-    assert_eq!(copy, std::fs::read(pictures.join("bear.png")).unwrap());
-    assert_eq!(std::fs::read(target.join("bear.png")).unwrap(), b"other");
+    let copy = std::fs::read(target.join("hero-2.png")).unwrap();
+    assert_eq!(copy, std::fs::read(pictures.join("hero.png")).unwrap());
+    assert_eq!(std::fs::read(target.join("hero.png")).unwrap(), b"other");
     assert_eq!(std::fs::read(&source).unwrap(), original);
     assert_eq!(harness.state().scenario.as_ref().unwrap().path, output);
 }

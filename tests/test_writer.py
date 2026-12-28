@@ -10,12 +10,12 @@ from video_factory import writer
 from video_factory.planner import plan
 from video_factory.storage import read
 
-PLOT = "Мишка берёт цветок. Мишка говорит: «Это тебе»."
+PLOT = "Робот берёт цветок. Робот говорит: «Это тебе»."
 
 
 def beat(what, line="", seconds=4):
-    speaker = "bear" if line else ""
-    return dict(what=what, actors=["bear"], speaker=speaker, line=line, seconds=seconds)
+    speaker = "hero" if line else ""
+    return dict(what=what, actors=["hero"], speaker=speaker, line=line, seconds=seconds)
 
 
 STORY = {
@@ -23,7 +23,7 @@ STORY = {
     "language": "Russian",
     "visual_style": "Photorealistic",
     "characters": [
-        dict(id="bear", name="Мишка", appearance="Teddy bear", picture="image_1.png")
+        dict(id="hero", name="Робот", appearance="Toy robot", picture="image_1.png")
     ],
     "places": [
         dict(id="room", description="Room", lighting="Dim", picture="image_2.png")
@@ -42,20 +42,20 @@ STORY = {
 
 def shot(count, change=None):
     actions = [
-        dict(action="The bear moves.", emotion="calm", changes=[]) for _ in range(count)
+        dict(action="The hero moves.", emotion="calm", changes=[]) for _ in range(count)
     ]
     if change:
         actions[0]["changes"] = [dict(prop="flower", to=change)]
     return dict(
-        opening_composition="The bear stands",
+        opening_composition="The hero stands",
         camera="Locked wide shot",
         actions=actions,
-        ending_composition="The bear stands still",
+        ending_composition="The hero stands still",
     )
 
 
 def verdict(missing=None):
-    facts = [dict(fact="мишка", where="1", shown=True, fix="")]
+    facts = [dict(fact="робот", where="1", shown=True, fix="")]
     if missing:
         facts.append(dict(fact="цветок", where="", shown=False, fix=missing))
     return {"facts": facts}
@@ -117,11 +117,11 @@ def server(monkeypatch):
 @pytest.fixture
 def argv(tmp_path):
     (tmp_path / "pics").mkdir()
-    for name in ("мишка 1", "room"):
+    for name in ("робот 1", "room"):
         Image.new("RGB", (64, 64)).save(tmp_path / "pics" / f"{name}.png")
     return [
         PLOT,
-        f"--character=Мишка={tmp_path / 'pics' / 'мишка 1.png'}",
+        f"--character=Робот={tmp_path / 'pics' / 'робот 1.png'}",
         f"--background={tmp_path / 'pics' / 'room.png'}",
         f"--out={tmp_path / 'out' / 'video.json'}",
         "--model=test",
@@ -129,12 +129,12 @@ def argv(tmp_path):
 
 
 def test_builds_a_valid_scenario(server, argv, tmp_path):
-    server.shots.append(shot(2, "in the bear's paw"))
+    server.shots.append(shot(2, "in the hero's hand"))
     assert writer.main(argv + ["--format=16:9", "--seed=7"]) == 0
     path = tmp_path / "out" / "video.json"
     doc = read(path)
     assert doc["assets"] == {
-        "character_bear": "../pics/мишка 1.png",
+        "character_hero": "../pics/робот 1.png",
         "environment_room": "../pics/room.png",
     }
     assert doc["generation"] == {
@@ -144,16 +144,16 @@ def test_builds_a_valid_scenario(server, argv, tmp_path):
         "seed": 7,
     }
     scene = doc["scenes"][0]
-    assert scene["cast"] == ["bear"]
+    assert scene["cast"] == ["hero"]
     assert [r["role"] for r in scene["references"]] == ["character", "environment"]
     assert scene["actions"][0]["transitions"] == {
-        "flower": {"from": "on the table", "to": "in the bear's paw"}
+        "flower": {"from": "on the table", "to": "in the hero's hand"}
     }
     assert scene["dialogue"][0]["text"] == "Это тебе"
     assert len(plan(path)["units"]) == 1
     first = server.calls[1][1]["messages"][1]
     assert len(first["images"]) == 2
-    assert "image_1.png — персонаж: Мишка" in first["content"]
+    assert "image_1.png — персонаж: Робот" in first["content"]
     assert server.calls[-1] == ("/api/generate", {"model": "test", "keep_alive": 0})
     names = sorted(p.name for p in path.parent.iterdir())
     assert names == ["video.json", "video.story.txt"]
@@ -345,7 +345,7 @@ def test_continues_an_unchanged_scene_from_its_last_frame(server, argv, tmp_path
     server.stories.append(changed(STORY, extend))
     server.shots.extend(
         [
-            changed(shot(2), lambda s: s.update(ending_composition="Bear at the left")),
+            changed(shot(2), lambda s: s.update(ending_composition="Hero at the left")),
             changed(shot(4), lambda s: s.update(camera="Close-up")),
             changed(shot(1), lambda s: s.update(camera="Low angle")),
         ]
@@ -355,21 +355,21 @@ def test_continues_an_unchanged_scene_from_its_last_frame(server, argv, tmp_path
     first, second, third = read(path)["scenes"]
     assert "previous_frame" not in first and "previous_frame" not in third
     assert second["previous_frame"] is True and second["duration_seconds"] == 20
-    assert second["opening_composition"] == "Bear at the left"
+    assert second["opening_composition"] == "Hero at the left"
     assert second["camera"] == first["camera"] and third["camera"] == "Low angle"
     assert plan(path)["units"][1]["previous_frame"] is True
     requests = server.asked("shots")
     assert "без склейки" in requests[1] and "без склейки" not in requests[2]
 
 
-@pytest.mark.parametrize("key, value", [("cast", ["bear", "fox"]), ("props", ["cup"])])
+@pytest.mark.parametrize("key, value", [("cast", ["hero", "fox"]), ("props", ["cup"])])
 def test_new_people_or_props_need_a_new_frame(key, value):
-    scene = dict(STORY["scenes"][0], cast=["bear"])
+    scene = dict(STORY["scenes"][0], cast=["hero"])
     assert writer.continues({"scenes": [scene, scene]}, 1)
     assert not writer.continues({"scenes": [scene, dict(scene, **{key: value})]}, 1)
 
 
-def event(what, line="", speaker="Мишка"):
+def event(what, line="", speaker="Робот"):
     return dict(what=what, speaker=speaker if line else "", line=line)
 
 
@@ -377,7 +377,7 @@ def draft_plot(*events):
     return dict(
         title="Цветок",
         style="Мягкий свет",
-        characters=[dict(name="Мишка", look="Бурый")],
+        characters=[dict(name="Робот", look="Серый")],
         scenes=[dict(place="Комната", events=list(events))],
     )
 
@@ -390,13 +390,13 @@ def rewrite(argv, tmp_path, *extra):
 
 def test_rewrites_a_draft_into_a_usable_plot(server, argv, tmp_path, capsys):
     server.plots.append(
-        draft_plot(event("Мишка берёт «цветок»"), event("Он улыбается", "«Это тебе»"))
+        draft_plot(event("Робот берёт «цветок»"), event("Он улыбается", "«Это тебе»"))
     )
     code, out = rewrite(argv, tmp_path)
     assert code == 0
     text = out.read_text(encoding="utf8")
-    assert "- Мишка\n" in text  # The picture defines the look.
-    assert "- Он улыбается. Мишка говорит: «Это тебе»" in text
+    assert "- Робот\n" in text  # The picture defines the look.
+    assert "- Он улыбается. Робот говорит: «Это тебе»" in text
     assert writer.quotes(text) == ["Это тебе"]
     assert json.loads(capsys.readouterr().out)["plot"] == text
     assert not list(tmp_path.glob("*.json"))

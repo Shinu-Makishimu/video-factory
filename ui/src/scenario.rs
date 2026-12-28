@@ -497,22 +497,22 @@ pub mod tests {
     pub fn sample() -> Value {
         let scene = |id: &str| {
             json!({
-                "id": id, "duration_seconds": 9, "cast": ["bear"], "references": [],
+                "id": id, "duration_seconds": 9, "cast": ["hero"], "references": [],
                 "starting_frame": {"strategy": "generated"},
-                "opening_composition": "Bear stands", "camera": "Locked wide shot",
+                "opening_composition": "Hero stands", "camera": "Locked wide shot",
                 "props": {"cup": "on the table"},
                 "actions": [
-                    {"id": "a1", "duration_seconds": 4, "actors": ["bear"], "action": "Lifts the cup",
-                     "transitions": {"cup": {"from": "on the table", "to": "in the paw"}}},
-                    {"id": "a2", "duration_seconds": 5, "actors": ["bear"], "action": "Speaks"}
+                    {"id": "a1", "duration_seconds": 4, "actors": ["hero"], "action": "Lifts the cup",
+                     "transitions": {"cup": {"from": "on the table", "to": "in the hand"}}},
+                    {"id": "a2", "duration_seconds": 5, "actors": ["hero"], "action": "Speaks"}
                 ],
-                "dialogue": [{"action_id": "a2", "speaker": "bear", "language": "Russian", "text": "Привет"}],
-                "constraints": ["One bear"], "negative_instructions": ["extra limbs"]
+                "dialogue": [{"action_id": "a2", "speaker": "hero", "language": "Russian", "text": "Привет"}],
+                "constraints": ["One hero"], "negative_instructions": ["extra limbs"]
             })
         };
         json!({
             "version": 4, "title": "Чай", "duration_seconds": 18,
-            "characters": {"bear": {"appearance": "Brown teddy bear"}},
+            "characters": {"hero": {"appearance": "Toy robot"}},
             "generation": {"width": 1024, "height": 576, "aspect_ratio": "16:9", "seed": 1},
             "scenes": [scene("scene_01"), scene("scene_02")]
         })
@@ -535,7 +535,7 @@ pub mod tests {
     fn text_keeps_speech_with_its_action() {
         let text = describe(&sample());
         assert!(text.contains("СЦЕНА 2, 9–18 с"));
-        assert!(text.contains("[5 с] Speaks\n      bear: «Привет»"));
+        assert!(text.contains("[5 с] Speaks\n      hero: «Привет»"));
         assert!(text.contains("Запреты: extra limbs"));
     }
 }
