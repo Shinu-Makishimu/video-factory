@@ -1,5 +1,9 @@
 # Roadmap
 
+## 8.2 Direction to film
+
+`video-factory direct` turns one [direction file](docs/direction.md) into a finished film: prop logic, one voice per character, a checked storyboard on a fixed set, filming between start and end keyframes, [semantic checks](docs/semantic-checks.md) with retakes, a music bed and delivery. Next, calibrate retakes on complete films and share cast libraries between episodes.
+
 ## Levels 7.6 to 8.1
 
 The [revision CLI](docs/revisions.md) implements the 7.6 and 7.7 workflow. See the [revision and take management plan](docs/revision-workflow.md) for acceptance criteria and proposed levels 7.8 through 8.1.
