@@ -16,6 +16,7 @@ from .storyboard import storyboard
 from .voices import voices
 
 STAGES = ("lint", "storyboard", "scenario", "film")
+LOUDNESS = -16
 PORTRAIT = (768, 1024)
 MUSIC_MODEL = "ace_step_v1_5_turbo_lm_1_7b"
 
@@ -25,13 +26,13 @@ def slug(title):
 
 
 def score(doc, film, folder):
-    """Lay one continuous music bed under the assembled film."""
-    music = doc["music"]
+    """Level the assembled film. Lay one continuous music bed under it if asked."""
+    music = doc.get("music", {})
     seconds = media.info(Path(film))[0]
     track = dict(enabled=True, fade_out=music.get("fade_out", 1.5))
     if "file" in music:
         track.update(provider="file", file=music["file"])
-    else:
+    elif music:
         track.update(
             provider="wangp",
             model=MUSIC_MODEL,
@@ -53,8 +54,10 @@ def score(doc, film, folder):
                     duration_seconds=seconds,
                     finish=dict(
                         source=str(film),
-                        mix=dict(native=1, music=music.get("level", 0.18)),
-                        music=track,
+                        mix=dict(
+                            native=1, music=music.get("level", 0.18), lufs=LOUDNESS
+                        ),
+                        **({"music": track} if music else {}),
                     ),
                 )
             ],
@@ -148,7 +151,8 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         status=state["status"],
         weak_shots=state.get("blocking_scenes", []),
     )
-    if "music" in doc:
+    # Raising a film of bare room tone would only amplify its noise.
+    if "music" in doc or any("say" in b for s in shots for b in s["beats"]):
         film = score(doc, film, folder)
     result["film"] = str(film)
     if out:

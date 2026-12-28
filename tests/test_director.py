@@ -11,6 +11,7 @@ from video_factory.director import (
     load,
     orders,
     portraits,
+    produce,
     review,
     scenario,
 )
@@ -21,7 +22,7 @@ from video_factory.director.sheet import sheet
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
 from video_factory.postprocessing import media
-from video_factory.storage import DATA, write
+from video_factory.storage import DATA, read, write
 
 
 @pytest.fixture
@@ -312,6 +313,16 @@ def test_unseen_voice_stays_out_of_the_picture(doc):
     doc["shots"][0]["beats"].append({"do": "x", "say": {"who": "bird", "text": "Hey"}})
     with pytest.raises(ValueError, match="visible character"):
         compiled(doc)
+
+
+def test_speech_is_levelled_without_music(tmp_path, monkeypatch):
+    black = ["-f", "lavfi", "-i", "color=size=64x64:duration=1"]
+    media.ff(tmp_path / "film.mp4", *black, "-f", "lavfi", "-i", "sine=duration=1")
+    monkeypatch.setattr(produce, "execute", lambda job: dict(final=read(job)))
+    job = produce.score(dict(title="x", seed=1), tmp_path / "film.mp4", tmp_path)
+    check(job)
+    finish = job["scenes"][0]["finish"]
+    assert finish["mix"]["lufs"] == produce.LOUDNESS and "music" not in finish
 
 
 def test_sheet_has_no_empty_columns(tmp_path):
