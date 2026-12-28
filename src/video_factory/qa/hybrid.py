@@ -221,9 +221,12 @@ def protect_performance(rows):
     return rows
 
 
-def worker(folder, name, cfg, source, output, **kwargs):
+def worker(
+    folder, name, cfg, source, output, *, executable="speech_worker.py", **kwargs
+):
     path = folder / (name + ".json")
-    job = dict(input=str(source), output=str(output), model=cfg["model"], **kwargs)
+    inputs = list(map(str, source)) if isinstance(source, list) else str(source)
+    job = dict(input=inputs, output=str(output), model=cfg["model"], **kwargs)
     if "device" in cfg:
         job["device"] = cfg["device"]
     write(path, job)
@@ -239,7 +242,7 @@ def worker(folder, name, cfg, source, output, **kwargs):
         )
     with log_path.open("wb") as log:
         proc = subprocess.run(
-            [cfg["python"], Path(__file__).with_name("speech_worker.py"), path],
+            [cfg["python"], Path(__file__).with_name(executable), path],
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,

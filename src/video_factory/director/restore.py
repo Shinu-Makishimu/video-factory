@@ -1,17 +1,20 @@
 """Return untouched parts of an edited picture to the pixels it was edited from."""
 
+import logging
+
 import cv2
 import numpy as np
 
 from video_factory.images import read_image, write_image
 
 # Raise it with every change of the result, or caches keep the old pictures.
-RESTORE_VERSION = 9
+RESTORE_VERSION = 12
 CHANGED = 14
 FAINT = 9
 DIM = 5
 SOLID = 12
 RELIT = 50
+UNSURE = 0.2
 RECOLOURED = 0.05
 ALIKE = 0.7
 STRANGE = 0.4
@@ -55,6 +58,17 @@ def calmed(edited, base, still, sigma):
         rest, wanted = low, low_base
     shift = wanted[still].mean(axis=0) - rest[still].mean(axis=0)
     return np.clip(result + rest + shift, 0, 255)
+
+
+def shaded(base, edited, figure, sigma):
+    """Keep the set around the figure. Take over only the shadow that falls on it."""
+    free = 1 - cv2.dilate(figure, np.ones((3, 3), np.uint8)).astype(np.float32)
+    weight = soft(free, sigma * 1.5) + 1e-3
+    light, wanted = (
+        soft(x.mean(axis=2) * free, sigma * 1.5) / weight for x in (edited, base)
+    )
+    shade = np.clip((light + 4) / (wanted + 4), 0.35, 1)
+    return base * shade[..., None]
 
 
 def likeness(first, second, sigma):
@@ -104,7 +118,57 @@ def grown(core, weak, reach):
     return core
 
 
-def restore(base_path, edited_path, target, redrawn_above=REDRAWN):
+def coverage(figure):
+    share = float((figure > 0.5).mean())
+    if share < 0.001 or share > WIDEST:
+        return f"Segmentation covers {share:.2%}, using colour differences"
+
+
+def silhouette(figure, base, matched, sigma):
+    """Turn confidence into a solid shape, without things the set already had."""
+    # Held objects and covered heads score lower than the body they belong to.
+    count, labels = cv2.connectedComponents((figure > UNSURE).astype(np.uint8))
+    alike = likeness(base, matched, sigma * 2)
+    core = np.zeros(figure.shape, np.uint8)
+    for i in range(1, count):
+        part = labels == i
+        if figure[part].max() > 0.5 and float(np.median(alike[part])) < ALIKE:
+            core[part] = 1
+    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (round(sigma) | 1,) * 2)
+    return cv2.morphologyEx(core, cv2.MORPH_CLOSE, disc)
+
+
+def segmented(base, matched, quiet, figure, sigma, target):
+    core = silhouette(figure, base, matched, sigma)
+    # Measure the surroundings without bleeding the figure into the wall.
+    free = (1 - core).astype(np.float32)
+    delta = matched - base
+    local = soft(delta * free[..., None], sigma * 0.6)
+    local /= (soft(free, sigma * 0.6) + 1e-3)[..., None]
+    # A change in just one channel is often a tint on the same wallpaper.
+    strong = ((local**2).mean(axis=2) > RELIT**2) & (np.abs(delta).max(axis=2) > RELIT)
+    strong &= core == 0
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(strong.astype(np.uint8))
+    # A small object must touch the silhouette. An isolated new piece of
+    # furniture needs a substantial footprint away from it.
+    distance = cv2.distanceTransform(1 - core, cv2.DIST_L2, 5)
+    keep = stats[:, cv2.CC_STAT_AREA] >= core.size * 0.005
+    keep[np.unique(labels[distance < 3 * sigma])] = False
+    keep[np.unique(labels[distance <= 1.5])] = True
+    keep[0] = False
+    extra = keep[labels]
+    solid = core | extra.astype(np.uint8)
+    # Confidence is not opacity: only the very edge of the shape is soft.
+    inner = soft(solid.astype(np.float32), 1.2)[..., None]
+    distance = cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)
+    fade = np.clip(1 - distance / (sigma * 12), 0, 1)[..., None]
+    ground = base + fade * (shaded(base, quiet, solid, sigma) - base)
+    result = matched * inner + ground * (1 - inner)
+    write_image(target, result.round().astype(np.uint8))
+    return float(solid.mean())
+
+
+def restore(base_path, edited_path, target, figure=None, *, redrawn_above=REDRAWN):
     """Save the composite. Return the changed share, or None if the set was drawn anew."""
     base = read_image(base_path).astype(np.float32)
     edited = read_image(edited_path).astype(np.float32)
@@ -114,6 +178,17 @@ def restore(base_path, edited_path, target, redrawn_above=REDRAWN):
     difference = np.abs(soft(edited, sigma) - soft(base, sigma)).max(axis=2)
     still = difference <= np.quantile(difference, 0.5)
     matched = tone(edited, base, still, sigma)
+    if figure is not None:
+        if figure.shape != base.shape[:2]:
+            raise ValueError("A mask must match the picture size")
+        figure = figure.astype(np.float32)
+        if figure.max() > 1:
+            figure /= 255
+        if reason := coverage(figure):
+            logging.warning(reason)
+        else:
+            quiet = calmed(edited, base, still, sigma)
+            return segmented(base, matched, quiet, figure, sigma, target)
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
     calm = difference <= np.quantile(difference, 0.6)
     # An edit also sharpens and invents fine texture. Averaged over a wider area
@@ -154,6 +229,6 @@ def restore(base_path, edited_path, target, redrawn_above=REDRAWN):
     figure = cv2.dilate(figure, np.ones((3, 3), np.uint8))
     inner = soft(figure.astype(np.float32), sigma * 0.6)[..., None]
     alpha = soft(changed.astype(np.float32), size / 5)[..., None]
-    result = matched * inner + quiet * (1 - inner)
+    result = matched * inner + shaded(base, quiet, figure, sigma) * (1 - inner)
     write_image(target, (result * alpha + base * (1 - alpha)).round().astype(np.uint8))
     return share

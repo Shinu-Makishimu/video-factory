@@ -1108,3 +1108,59 @@ def test_start_draws_only_who_is_there(doc):
     first["start"]["cast"] = ["stranger"]
     with pytest.raises(ValueError, match="stranger is not in the shot"):
         compiled(doc)
+
+
+def test_frame_nouns_do_not_change_the_edit(doc):
+    first = doc["shots"][0]
+    first["start"]["cast"] = ["robot"]
+    first["end"]["cast"] = ["bird"]
+    loaded, shots, _ = compiled(doc)
+    before = orders(loaded, shots)
+    assert before["open.start"]["phrases"] == ["person", "character", "animal", "box"]
+    doc["cast"]["robot"]["noun"] = "robot"
+    doc["cast"]["bird"]["noun"] = "paper bird"
+    doc["props"]["box"]["noun"] = "crate"
+    loaded, shots, _ = compiled(doc)
+    after = orders(loaded, shots)
+    assert after["open.start"]["phrases"] == ["robot", "crate"]
+    assert after["open.end"]["phrases"] == ["paper bird", "crate"]
+    assert before["open.start"]["prompt"] == after["open.start"]["prompt"]
+
+
+def test_mask_cache_is_below_the_raw_edit(tmp_path, monkeypatch):
+    painter = Painter()
+    base = tmp_path / "base.png"
+    Image.new("RGB", (32, 32), "gray").save(base)
+    order = dict(base="set", refs=[base], check=[], prompt="edit", phrases=["person"])
+    args = (painter, order, (32, 32), 1, 1, tmp_path)
+    calls = []
+
+    def worker(folder, name, cfg, source, output, **options):
+        calls.append((name, options["phrases"]))
+        assert options["executable"] == "segment_worker.py"
+        if name == "cuda":
+            raise RuntimeError("full")
+        path = folder / "mask.png"
+        write(output, [dict(mask=str(path))])
+        Image.new("L", (32, 32)).save(path)
+
+    monkeypatch.setattr(board.segment.hybrid, "worker", worker)
+    monkeypatch.setattr(board.segment.speech, "choose_device", lambda *_: ("cuda", ""))
+    plain = board.draw(*args, {})
+    assert not calls and "mask" not in plain
+    config = dict(segment_model=base, python="worker")
+    first = board.draw(*args, config)
+    assert "fallback" in first and first["path"] != plain["path"]
+    assert board.draw(*args, config) == first
+    assert calls == [("cuda", ["person"]), ("cpu", ["person"])]
+    mask = np.zeros((32, 32), np.uint8)
+    mask[10:20, 10:20] = 255
+    write_image(first["mask"], mask)
+    second = board.draw(*args, config)
+    assert "fallback" not in second and first["path"] != second["path"]
+    monkeypatch.setattr(board, "RESTORE_VERSION", 999)
+    third = board.draw(*args, config)
+    assert third["path"] != second["path"] and len(calls) == 2
+    order["phrases"] = ["robot"]
+    assert board.draw(*args, config)["path"] != third["path"]
+    assert calls[-1] == ("cpu", ["robot"]) and len(painter.jobs) == 1

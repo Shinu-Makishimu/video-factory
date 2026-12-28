@@ -11,7 +11,7 @@ from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
 
 from .overlays import validate
-from .props import shot_checks
+from .props import shot_checks, subject_name
 
 FPS = 24
 RATE = 48000
@@ -462,6 +462,7 @@ def orders(doc, shots):
             base = frame.get("from", default)
             refs = []
             lines = []
+            phrases = []
             for group, names in (
                 ("cast", visible(doc, present)),
                 ("props", shot["shot"].get("props", [])),
@@ -470,6 +471,16 @@ def orders(doc, shots):
                     item = doc[group][entry]
                     if group == "cast":
                         item = person(doc, shot["shot"], entry)[1]
+                        if entry in frame.get("cast", []):
+                            if noun := item.get("noun"):
+                                phrases.append(noun)
+                            else:
+                                phrases.extend(["person", "character", "animal"])
+                    else:
+                        label = entry.replace("_", " ")
+                        phrases.append(
+                            item.get("noun") or subject_name(item["look"], label)
+                        )
                     numbers = []
                     for picture in pictures(item):
                         refs.append(picture)
@@ -482,6 +493,7 @@ def orders(doc, shots):
                     lines.append(f"{entry}: {item['look']}{source}.")
             result[name] = dict(
                 identities=known,
+                phrases=list(dict.fromkeys(phrases)),
                 refs=refs,
                 base=base,
                 prompt="Edit Reference 1. Keep its camera, framing, room or landscape, lighting and "
