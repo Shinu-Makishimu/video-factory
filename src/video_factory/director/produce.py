@@ -11,7 +11,7 @@ from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import environment, write
 
-from . import SIZES, cast_pictures, load, orders, portraits, review, scenario
+from . import FPS, RATE, SIZES, cast_pictures, load, orders, portraits, review, scenario
 from .storyboard import storyboard
 from .voices import voices
 
@@ -25,10 +25,32 @@ def slug(title):
     return re.sub(r"[^\w-]+", "-", title).strip("-")[:60] or "film"
 
 
-def score(doc, film, folder):
+def placements(shots, units):
+    """Use the assembly cut list. A single take starts at frame zero."""
+    result = []
+    for shot, unit in zip(shots, units, strict=True):
+        start = unit.get("start_frame", 0) * (RATE // FPS)
+        for offset, effect in shot["effects"]:
+            sample = start + offset
+            result.append(dict(shot=shot["id"], film_time=sample / RATE, **effect))
+    return result
+
+
+def score(doc, film, folder, effects=()):
     """Level the assembled film. Lay one continuous music bed under it if asked."""
     music = doc.get("music", {})
-    seconds = media.info(Path(film))[0]
+    seconds, _, _, _, audio = media.info(Path(film))
+    tracks = [
+        dict(
+            provider="file",
+            file=e["file"],
+            start=e["film_time"],
+            end=seconds,
+            volume=10 ** (e.get("gain_db", 0) / 20),
+            **{k: e[k] for k in ("fade_in", "fade_out", "pan", "muffled") if k in e},
+        )
+        for e in effects
+    ]
     track = dict(enabled=True, fade_out=music.get("fade_out", 1.5))
     if "file" in music:
         track.update(provider="file", file=music["file"])
@@ -55,8 +77,11 @@ def score(doc, film, folder):
                     finish=dict(
                         source=str(film),
                         mix=dict(
-                            native=1, music=music.get("level", 0.18), lufs=LOUDNESS
+                            native=int(bool(audio)),
+                            music=music.get("level", 0.18),
+                            lufs=LOUDNESS,
                         ),
+                        **({"effects": tracks} if tracks else {}),
                         **({"music": track} if music else {}),
                     ),
                 )
@@ -148,7 +173,7 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         recordings[name] = "voices/" + local.name
     target = folder / "scenario.json"
     write(target, scenario(doc, shots, frames, recordings))
-    plan(target)
+    snapshot = plan(target)
     result["scenario"] = str(target)
     if until == "scenario":
         return result
@@ -176,8 +201,10 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     if recordings:
         result["sound_first"] = recordings
     # Raising a film of bare room tone would only amplify its noise.
-    if "music" in doc or any("say" in b for s in shots for b in s["beats"]):
-        film = score(doc, film, folder)
+    effects = placements(shots, snapshot["units"])
+    result["effects"] = effects
+    if effects or "music" in doc or any("say" in b for s in shots for b in s["beats"]):
+        film = score(doc, film, folder, effects)
     result["film"] = str(film)
     if out:
         out = Path(out)

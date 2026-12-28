@@ -3,6 +3,7 @@
 import json
 import subprocess
 from fractions import Fraction
+from math import isfinite
 
 from . import subtitles
 
@@ -73,6 +74,32 @@ def speech(folder, src, line):
     return wav
 
 
+def levels(args, graph):
+    """Measure the complete mix, including effects after a long silent opening."""
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-nostats",
+            "-xerror",
+            *args,
+            "-filter_complex",
+            graph + ",loudnorm=print_format=json[out]",
+            "-map",
+            "[out]",
+            "-f",
+            "null",
+            "-",
+        ],
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    log = result.stderr
+    stats = json.loads(log[log.rindex(b"{") : log.rindex(b"}") + 1])
+    return float(stats["input_i"]), float(stats["input_tp"])
+
+
 def mix(folder, tracks, d, m):
     args = []
     graph = []
@@ -90,16 +117,22 @@ def mix(folder, tracks, d, m):
         chain = [
             "aresample=48000",
             "aformat=sample_fmts=fltp:channel_layouts=stereo",
-            f"atrim=duration={duration}",
+            f"atrim=end_sample={round(duration * 48000)}",
             "asetpts=PTS-STARTPTS",
             f"volume={t.get('volume', 1) * m.get(kind, 1)}",
         ]
+        if t.get("muffled"):
+            chain.extend(["lowpass=f=900", "volume=-4dB"])
+        if pan := t.get("pan"):
+            left, right = 1 - max(0, pan), 1 + min(0, pan)
+            chain.append(f"pan=stereo|c0={left}*c0|c1={right}*c1")
         for key, mode in [("fade_in", "in"), ("fade_out", "out")]:
-            secs = t.get(key, 0)
-            if secs:
-                chain.append(
-                    f"afade=t={mode}:st={max(0, duration - secs) if mode == 'out' else 0}:d={secs}"
+            samples = round(t.get(key, 0) * 48000)
+            if samples:
+                first = (
+                    max(0, round(duration * 48000) - samples) if mode == "out" else 0
                 )
+                chain.append(f"afade=t={mode}:ss={first}:ns={samples}")
         if kind == "native":
             for k, _, line in tracks:
                 if k == "dialogue":
@@ -126,12 +159,16 @@ def mix(folder, tracks, d, m):
             ]
         )
         inputs.update(music="[bg]", dialogue="[voice]")
-    tail = f"amix=inputs={len(inputs)}:normalize=0"
-    if "lufs" in m:
+    tail = "".join(inputs.values()) + f"amix=inputs={len(inputs)}:normalize=0"
+    if "lufs" in m and "effects" in groups:
+        loudness, peak = levels(args, ";".join([*graph, tail]))
+        # A single gain keeps the balance with speech. True peak takes priority.
+        gain = m["lufs"] - loudness if isfinite(loudness) else 0
+        tail += f",volume={min(gain, -2 - peak):.6f}dB"
+    elif "lufs" in m:
         tail += f",loudnorm=I={m['lufs']}:TP=-2:LRA=11,aresample=48000"
     graph.append(
-        "".join(inputs.values())
-        + tail
+        tail
         + f",alimiter=limit=0.85:level=0:latency=1,apad,atrim=end_sample={round(d * 48000)}[out]"
     )
     return ff(

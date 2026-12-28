@@ -8,4 +8,9 @@ def check(data, version=4, kind="scenario"):
     try:
         jsonschema.Draft202012Validator(schema).validate(data)
     except jsonschema.ValidationError as exc:
-        raise ValueError(f"{exc.json_path}: {exc.message}") from exc
+        where = exc.json_path
+        if kind == "direction" and len(exc.path) >= 3 and exc.path[0] == "shots":
+            shot = data["shots"][exc.path[1]]
+            if "id" in shot:
+                where = f"shot {shot['id']}: {where}"
+        raise ValueError(f"{where}: {exc.message}") from exc
