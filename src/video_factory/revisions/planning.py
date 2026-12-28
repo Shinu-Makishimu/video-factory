@@ -79,6 +79,8 @@ def fingerprints(snap, u, frames, samples, reviewer):
             media if finish.get("mix", {}).get("native") else None,
         ]
     )
+    if u.get("steps"):
+        audio = fp([audio, u["steps"]])
     visual = u.get("visual", {})
     picture = fp(
         [

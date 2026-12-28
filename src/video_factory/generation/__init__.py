@@ -228,7 +228,11 @@ def render_unit(
     scene_root = folder.parent / "scene-cache" / scope
     scene_root.mkdir(parents=True, exist_ok=True)
     result = postprocessing.run(
-        snapshot["source"], scene_root / "stages", document=finish, native_source=native
+        snapshot["source"],
+        scene_root / "stages",
+        document=finish,
+        native_source=native,
+        steps=unit.get("steps"),
     )
     src = Path(result["final"])
     if "soundtrack" in snapshot:

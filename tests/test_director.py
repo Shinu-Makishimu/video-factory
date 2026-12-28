@@ -663,3 +663,24 @@ def test_shipped_example():
     loaded = load(DATA / "examples/direction.json")
     shots, notes = review(loaded)
     assert not notes and [s["id"] for s in shots] == ["pour", "line"]
+
+
+def test_step_beats_are_local_to_the_native_mix(doc):
+    for beat in doc["shots"][0]["beats"]:
+        beat["steps"] = True
+    loaded, shots, _ = compiled(doc)
+    job = scenario(loaded, shots, frames(orders(loaded, shots)))
+    actions = job["scenes"][0]["actions"]
+    assert all(a["steps"] for a in actions)
+    write("job.json", job)
+    first, second, _ = plan("job.json")["units"]
+    split = actions[0]["duration_seconds"]
+    assert first["steps"] == [
+        dict(id="b1", start=0, end=split, dialogue=False),
+        dict(id="b2", start=split, end=first["duration_seconds"], dialogue=True),
+    ]
+    assert "steps" not in second
+    for action in actions:
+        del action["steps"]
+    write("job.json", job)
+    assert plan("job.json")["units"][0]["request"] == first["request"]

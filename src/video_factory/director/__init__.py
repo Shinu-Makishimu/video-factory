@@ -451,6 +451,7 @@ def scenario(doc, shots, keyframes, recordings=None):
             for key, value in (
                 ("actors", [names[n] for n in beat["who"]]),
                 ("emotion", beat.get("feel")),
+                ("steps", beat.get("steps")),
                 ("camera", beat.get("camera")),
                 ("transitions", beat["transitions"]),
             ):

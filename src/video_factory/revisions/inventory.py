@@ -185,6 +185,7 @@ def inventory(ref, snap, entries, takes):
                 media_key=saved.get("media_key"),
                 review=a.get("continuity", a.get("report")),
                 manifest=a.get("manifest"),
+                **({"steps": a["steps"]} if "steps" in a else {}),
             )
             edit = Path(evidence["selected_edit"]).resolve()
             if edit.is_relative_to(root) and edit.is_file():

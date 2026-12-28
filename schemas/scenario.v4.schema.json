@@ -449,6 +449,9 @@
                 "emotion": {
                   "type": "string"
                 },
+                "steps": {
+                  "type": "boolean"
+                },
                 "camera": {
                   "type": "string"
                 },
