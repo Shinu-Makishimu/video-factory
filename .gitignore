@@ -11,6 +11,7 @@
 # Keep project JSON local. Only shipped examples, defaults and schemas belong in Git.
 *.json
 !/examples/continuity.json
+!/examples/direction.json
 !/examples/finish.json
 !/examples/music-video.json
 !/examples/short.json

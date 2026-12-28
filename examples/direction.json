@@ -1,0 +1,71 @@
+{
+  "direction": 1,
+  "title": "The last cup",
+  "language": "English",
+  "format": "16:9",
+  "seed": 4100,
+  "style": "photorealistic, soft natural light, shallow depth of field",
+  "sound": "quiet room, rain outside, no music",
+  "cast": {
+    "barista": {
+      "look": "woman about 30, short dark curly hair, green canvas apron over a white shirt",
+      "voice": "calm low female voice, warm, unhurried"
+    }
+  },
+  "places": {
+    "cafe": {
+      "look": "small coffee shop, rain on the window at the left, brass espresso machine at the right, wooden counter"
+    }
+  },
+  "props": {
+    "cup": { "look": "one white porcelain cup", "starts": "empty on the counter" }
+  },
+  "setups": {
+    "counter": {
+      "place": "cafe",
+      "camera": "locked medium shot across the counter at eye level",
+      "light": "soft grey daylight from the window"
+    }
+  },
+  "shots": [
+    {
+      "id": "pour",
+      "setup": "counter",
+      "cast": ["barista"],
+      "props": ["cup"],
+      "start": {
+        "show": "the barista stands behind the counter with a steel jug in her hand, one empty white cup stands in front of her",
+        "check": [
+          { "ask": "How many people are in the picture?", "is": 1 },
+          { "ask": "How many white cups are on the counter?", "is": 1 }
+        ]
+      },
+      "end": {
+        "show": "the cup in front of her is full of coffee, the jug stands beside it, her hands rest on the counter",
+        "check": [{ "ask": "Is there coffee in the white cup?", "is": true }]
+      },
+      "beats": [
+        {
+          "do": "She pours coffee from the jug into the cup in one slow movement",
+          "seconds": 4,
+          "who": ["barista"],
+          "change": { "cup": "full on the counter" }
+        },
+        { "do": "She puts the jug down and rests her hands on the counter", "seconds": 2 }
+      ]
+    },
+    {
+      "id": "line",
+      "setup": "counter",
+      "cast": ["barista"],
+      "props": ["cup"],
+      "beats": [
+        {
+          "do": "She looks up with a slight smile",
+          "say": { "who": "barista", "text": "Coffee is always better in the rain.", "tone": "warm" }
+        }
+      ],
+      "check": [{ "ask": "How many people are in the picture?", "is": 1, "at": "all" }]
+    }
+  ]
+}

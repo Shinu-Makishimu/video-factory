@@ -11,7 +11,7 @@ from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
-from video_factory.storage import write
+from video_factory.storage import DATA, write
 
 
 @pytest.fixture
@@ -264,3 +264,9 @@ def test_sheet_has_no_empty_columns(tmp_path):
     row = dict(label="кадр", path=tmp_path / "a.png", ok=None)
     with Image.open(sheet([row] * 2, tmp_path / "s.jpg", width=100)) as image:
         assert image.size == (206, 76)
+
+
+def test_shipped_example():
+    loaded = load(DATA / "examples/direction.json")
+    shots, notes = review(loaded)
+    assert not notes and [s["id"] for s in shots] == ["pour", "line"]
