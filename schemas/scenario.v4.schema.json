@@ -43,6 +43,9 @@
           "appearance": {
             "$ref": "#/$defs/text"
           },
+          "voice_reference": {
+            "$ref": "#/$defs/text"
+          },
           "reference_assets": {
             "type": "array",
             "uniqueItems": true,

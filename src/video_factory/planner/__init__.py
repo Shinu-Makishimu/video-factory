@@ -10,7 +10,7 @@ from video_factory.audio.master import measure
 from video_factory.configuration import check
 from video_factory.continuity.bible import resolve, visual_plan
 from video_factory.postprocessing.singing import validate as validate_singing
-from video_factory.providers.h3 import PROFILE, compile_clips
+from video_factory.providers.h3 import AUDIO_GUIDES, PROFILE, compile_clips
 from video_factory.storage import digest, read
 
 
@@ -101,6 +101,12 @@ def unit(doc, scene, path, assets, files):
         scene["_episode"] = len(doc["scenes"]) > 1 or "soundtrack" in doc
         validate_actions(scene)
         clips = compile_clips(scene, assets, g)
+        for clip in clips:
+            for key in AUDIO_GUIDES:
+                if voice := clip["settings"].get(key):
+                    if voice not in files:
+                        files[voice] = digest(voice)
+                    clip.setdefault("audio_sha256", {})[key] = files[voice]
         request = clips[0]
         settings = request["settings"]
         ends = [c["settings"].get("image_end") for c in clips]
@@ -190,6 +196,19 @@ def plan(path):
     path = Path(path).resolve()
     doc = read(path)
     check(doc)
+    for name, character in doc.get("characters", {}).items():
+        if voice := character.get("voice_reference"):
+            sample = Path(voice)
+            if sample.anchor:
+                raise ValueError(f"{name}.voice_reference must be scenario-relative")
+            sample = (path.parent / sample).resolve()
+            try:
+                rate, samples = measure(sample, check_format=True)
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"{name}.voice_reference: {exc}") from exc
+            if not 2 * rate <= samples <= 15 * rate:
+                raise ValueError(f"{name}.voice_reference must be 2 to 15 seconds")
+            character["voice_reference"] = str(sample)
     master = None
     if track := doc.get("soundtrack"):
         audio = (path.parent / track["file"]).resolve()

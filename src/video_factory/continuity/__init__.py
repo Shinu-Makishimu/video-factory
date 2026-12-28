@@ -24,7 +24,22 @@ def speech_direction(actions):
     )
 
 
-def prompt(s, ordered=None):
+def prompt(s, ordered=None, voices=None):
+    speakers = list(voices or ())
+
+    def spoken(line):
+        name = line["speaker"]
+        if name not in speakers:
+            speakers.append(name)
+        number = speakers.index(name) + 1
+        voice = (
+            f" in the voice referenced from <Audio {number}>" if name in voices else ""
+        )
+        return (
+            f"{name} ({line.get('emotion', 'natural')}) says once{voice}, "
+            f"(S{number}) <d>[{line['language']}] {line['text']}</d>"
+        )
+
     ordered = bindings(s) if ordered is None else ordered
     common = []
     if "ending_frame" in s:
@@ -78,7 +93,9 @@ def prompt(s, ordered=None):
         bits = [a["action"]]
         if line := a.get("_speech"):
             bits.append(
-                f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
+                spoken(line)
+                if voices
+                else f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
             )
         for label, key in [
             ("Actors", "actors"),
@@ -130,5 +147,34 @@ def prompt(s, ordered=None):
     for line in s.get("dialogue", []):
         if "action_id" in line:
             continue
+        if voices:
+            temporal += " " + spoken(line)
+            continue
         temporal += f" {line['speaker']} ({line['language']}, {line.get('emotion', '')}): {line['text']}"
-    return temporal
+    if not voices:
+        return temporal
+    definitions = []
+    retention = []
+    for i, name in enumerate(voices, 1):
+        definitions.append(
+            f"<Audio {i}> supplies only the voice timbre for {name} (S{i}), "
+            "without copying its original words or background noise."
+        )
+        retention.append(
+            f"<Audio {i}> (heard in [Shot 1]): reference - retain only {name}'s "
+            "vocal timbre. Never copy the sample's words."
+        )
+    return "\n".join(
+        [
+            "subject_definitions:",
+            *definitions,
+            "summary:",
+            "[reference generation + audio reference] Perform the scripted dialogue.",
+            "retention_analysis:",
+            *retention,
+            "detailed_description:",
+            "[Shot 1] " + temporal,
+            "overall_soundscape: Natural ambience and the scripted voices.",
+            "non_diegetic_music: N/A",
+        ]
+    )

@@ -12,7 +12,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from video_factory.storage import digest, read, write
 
 from . import UncertainJob
-from .h3 import PROFILE, check_resolved, preflight, validate_timing
+from .h3 import AUDIO_GUIDES, PROFILE, check_resolved, preflight, validate_timing
 from .server import ensure_server
 
 
@@ -109,10 +109,9 @@ class WanGP:
                 template = self.call("wangp_templates", **opening)["settings"]
                 settings = {**template, **settings}
             settings["image_refs"] = [self.stage(x) for x in settings["image_refs"]]
-            if settings.get("image_start"):
-                settings["image_start"] = self.stage(settings["image_start"])
-            if settings.get("image_end"):
-                settings["image_end"] = self.stage(settings["image_end"])
+            for key in ("image_start", "image_end", *AUDIO_GUIDES):
+                if settings.get(key):
+                    settings[key] = self.stage(settings[key])
             if mode == "ripple":
                 settings["video_guide"] = self.stage(settings["video_guide"])
             report = self.call("wangp_validate", settings=settings, detail="full")
