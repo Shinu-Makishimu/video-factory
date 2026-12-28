@@ -2,6 +2,8 @@
 
 Both speech checks include source-only scenes. Without a timed script, hybrid reports detected speech in those cuts as `unknown_script` and leaves the audio alone. The [revision plan](revision-workflow.md) describes how to retain script timing across edits.
 
+The script check retries unusually sparse voice spans at shorter pauses and protects skipped speech that resembles missing words. Long unmatched prefixes or suffixes (`glued`) are advisory on finished takes, while sound-first selection prefers clean or successfully cleaned drafts before considering the shortest affected spans and finally drafts with separate extra voice.
+
 This page describes default render behavior. [7.5 strict continuity](continuity-gate.md) optionally retries visual failures with alternative seeds. Check native speech again after regeneration.
 
 Scenario v4 supports optional per-line timing. Bind each native dialogue line to one distinct action using `action_id`. The action sets the interval and describes movement. Keep the spoken words only in the dialogue entry. Action order defines playback order. If actors are listed, include the speaker. Use whole-frame boundaries. A generation boundary moves earlier to preserve a spoken action. Split an oversized speech into complete thoughts before planning. Legacy unbound dialogue still uses the earlier timing rules.

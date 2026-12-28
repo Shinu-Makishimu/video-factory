@@ -8,9 +8,53 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from .speech_chain import align, ranked, removals, said
+    from .speech_chain import align, once, ranked, removals, said, words
 else:
-    from speech_chain import align, ranked, removals, said
+    from speech_chain import align, once, ranked, removals, said, words
+
+
+SPARSE_SECONDS = 2.5
+MIN_LETTERS_PER_SECOND = 6
+MAX_PARTS = 3
+
+
+def refine(spans, read, detect):
+    """Retry sparse readings once, grouping regions across the smaller gaps."""
+    refined, alone = [], []
+    for span, text in zip(spans, read(spans), strict=True):
+        start, end = span
+        original = "".join(once(words(text)))
+        seconds = end - start
+        if (
+            seconds > SPARSE_SECONDS
+            and len(original) < seconds * MIN_LETTERS_PER_SECOND
+        ):
+            base = round(start * 16000)
+            regions = detect(base, round(end * 16000))
+            gaps = sorted(
+                (
+                    (left["end"], right["start"])
+                    for left, right in zip(regions, regions[1:])
+                    if left["end"] < right["start"]
+                ),
+                key=lambda gap: gap[1] - gap[0],
+                reverse=True,
+            )[: MAX_PARTS - 1]
+            if gaps:
+                parts = []
+                a = start
+                for left, right in sorted(gaps):
+                    parts.append([a, (base + left) / 16000])
+                    a = (base + right) / 16000
+                parts.append([a, end])
+                readings = read(parts)
+                if any("".join(once(words(t))) not in original for t in readings):
+                    refined.extend(parts)
+                    alone.extend(readings)
+                    continue
+        refined.append(span)
+        alone.append(text)
+    return refined, alone
 
 
 def samples(path, rate, channels):
@@ -230,8 +274,18 @@ def listen(spec, device):
                 row["requested_language"] = slot.get("language", "").strip().lower()
                 row["alone"] = []
                 if spans := row["spans"]:
-                    row["alone"] = fragments(
-                        model, device, row["language"], audio, spans, size
+                    row["spans"], row["alone"] = refine(
+                        spans,
+                        lambda parts: fragments(
+                            model, device, row["language"], audio, parts, size
+                        ),
+                        lambda a, b: get_speech_timestamps(
+                            audio[a:b],
+                            vad,
+                            min_speech_duration_ms=160,
+                            min_silence_duration_ms=64,
+                            speech_pad_ms=30,
+                        ),
                     )
         return results
     align_scenes(spec["slots"], results, regions, spec.get("variants", {}), recognize)

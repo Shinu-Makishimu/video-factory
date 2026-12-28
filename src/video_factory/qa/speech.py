@@ -24,7 +24,7 @@ from video_factory.qa.speech_chain import (
 )
 from video_factory.storage import digest, environment, read
 
-SPEECH_VERSION = 2
+SPEECH_VERSION = 4
 EXTRA_SECONDS = 0.7
 
 
@@ -135,8 +135,9 @@ def span_extras(unit, rows):
             part = once(words(text))
             parts.append("".join(tokens(" ".join(part), row.get("language", ""))))
             spans.append([start, end, " ".join(part)])
-    skipped = unmatched(expected, parts)
-    return None if skipped is None else [spans[i] for i in skipped]
+    skipped, complete, edges = unmatched(expected, parts)
+    glued = [[*spans[i][:2], parts[i][a:b]] for i, a, b in edges]
+    return [spans[i] for i in skipped], complete, glued
 
 
 def duration(spans):
@@ -145,9 +146,9 @@ def duration(spans):
 
 def grade(unit, rows):
     extra = unit["speech_check"] == "allow_extra"
-    surplus = []
+    surplus, complete, glued = [], True, []
     if not extra and all("alone" in row for row in rows):
-        surplus = span_extras(unit, rows)
+        surplus, complete, glued = span_extras(unit, rows)
     heard = []
     for row in rows:
         if row["spans"] and row["no_speech"] < 0.45 and row["logprob"] > -1:
@@ -195,7 +196,9 @@ def grade(unit, rows):
             or len(missing) > size // 4
             or (not extra and (invented or insertions > 1))
         )
-    if surplus is None:
+    if glued:
+        result["glued"] = glued
+    if not complete:
         result["span_complete"] = False
     if surplus:
         heard_extra = [w for _, _, text in surplus for w in tokenize(text)]
@@ -413,7 +416,10 @@ def clean(src, unit, config, cache, report=None, *, evidence=None):
         evidence.get("unavailable")
         or not evidence.get("failed_must")
         or unit.get("speech_check") == "allow_extra"
-        or not evidence.get("span_complete", True)
+        or (
+            not evidence.get("span_complete", True)
+            and not (evidence.get("extra") and evidence.get("transcript_exact"))
+        )
         or any(c["kind"] != "insert" for c in evidence["changes"])
     ):
         return None

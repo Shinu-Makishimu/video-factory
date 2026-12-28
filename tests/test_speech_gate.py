@@ -8,7 +8,7 @@ import pytest
 from video_factory import generation
 from video_factory.postprocessing import Cache
 from video_factory.qa import continuity, hybrid, semantic, speech, speech_worker
-from video_factory.qa.speech_chain import ranked, reactions, removals
+from video_factory.qa.speech_chain import ranked, reactions, removals, unmatched
 from video_factory.storage import environment, read, write
 
 
@@ -552,7 +552,8 @@ def test_missing_short_line_cannot_be_cut(monkeypatch, whole):
     shot = unit("Bring the blue book", "Go")
     row = isolated(whole, "Bring the blue book", "garble")
     report = speech.grade(shot, [row])
-    assert not report["passed"] and not report.get("extra")
+    assert not report["passed"] and report["extra"] == [[1, 1.8, "garble"]]
+    assert not report["span_complete"] and not report["transcript_exact"]
     report.update(unavailable=None, failed_must=1)
     search = Mock()
     monkeypatch.setattr(speech, "isolate", search)
@@ -574,7 +575,7 @@ def test_clean_verifies_encoded_audio(
     shot = unit("keep the blue book")
     src = tmp_path / "raw"
     src.write_bytes(b"raw")
-    before = isolated("keep the blue book", "garble", "keep the blue book", "frabble")
+    before = isolated("keep the blue book", "garble", "keep to blue book", "frabble")
     calls = []
 
     def recognize(folder, name, cfg, source, output, **kw):
@@ -593,3 +594,87 @@ def test_clean_verifies_encoded_audio(
     if result:
         assert result[1] == [[0, 0.8], [2, 2.8]]
     assert calls == ["speech", "speech"]
+
+
+@pytest.mark.parametrize("tail", ["silver meadow", "", "Open the window."])
+def test_sparse_span_retry(tail):
+    original = "Open the window. " * 6
+    spans = [[0, 0.5], [1, 5.8]]
+    detect = Mock(return_value=[dict(start=0, end=25600), dict(start=30400, end=76800)])
+    read = Mock(side_effect=[["Today", original], ["Open the window", tail]])
+    refined, alone = speech_worker.refine(spans, read, detect)
+    detect.assert_called_once_with(16000, 92800)
+    if tail == "silver meadow":
+        assert refined == [[0, 0.5], [1, 2.6], [2.9, 5.8]]
+        assert alone == ["Today", "Open the window", tail]
+        row = observation("Today open the window", spans=refined, alone=alone)
+        assert speech.grade(unit(row["heard"]), [row])["extra"] == [[2.9, 5.8, tail]]
+    else:
+        assert (refined, alone) == (spans, ["Today", original])
+
+
+def test_sparse_retry_bounded():
+    detect = Mock(
+        return_value=[dict(start=i * 16000, end=i * 16000 + 8000) for i in range(6)]
+    )
+    read = Mock(
+        side_effect=[
+            ["short", "one two three four five six seven"],
+            ["first", "next", "last"],
+        ]
+    )
+    spans, texts = speech_worker.refine([[0, 6], [7, 10]], read, detect)
+    assert len(spans) == len(texts) == 4
+    assert spans[2][1] == 6 and spans[-1] == [7, 10]
+    detect.assert_called_once()
+
+
+def test_missing_piece_and_unrelated_voice():
+    whole = "Pick up the box"
+    row = isolated(whole, "Pick", "upper terrace", "us", "the box")
+    row["spans"] = [[0, 0.5], [0.6, 2.2], [2.3, 2.7], [3, 4]]
+    report = speech.grade(unit(whole), [row])
+    assert not report["span_complete"] and report["transcript_exact"]
+    assert report["extra"] == [[0.6, 2.2, "upper terrace"]]
+    assert not report["passed"]
+
+
+@pytest.mark.parametrize(
+    "part", ["wood land open the window", "open the window woodland"]
+)
+def test_glued_is_advisory(part):
+    whole = "Open the window"
+    report = speech.grade(unit(whole), [isolated(whole, part)])
+    assert report["passed"] and not report["needs_review"]
+    assert report["glued"] == [[0, 0.8, "woodland"]]
+    assert "glued" not in speech.grade(
+        unit(whole), [isolated(whole, "orchard " + whole)]
+    )
+
+
+def test_long_edges_around_short_line():
+    row = isolated("Return", "Woodland return mountain")
+    report = speech.grade(unit("Return"), [row])
+    assert report["passed"]
+    assert report["glued"] == [[0, 0.8, "woodland"], [0, 0.8, "mountain"]]
+
+
+def test_protect_only_similar_missing_piece():
+    row = isolated("Pack up parcels", "Pack", "us", "upper terrace", "um", "parcels")
+    report = speech.grade(unit(row["heard"]), [row])
+    assert report["extra"] == [[2, 2.8, "upper terrace"]]
+
+
+def test_short_opening_note():
+    row = isolated("Open the window", "Visit the garden", "Open the window")
+    row["spans"][0][1] = 0.25
+    report = speech.grade(unit(row["heard"]), [row])
+    assert report["passed"] and report["notes"] == [[0, 0.25, "visit the garden"]]
+
+
+def test_misheard_line_with_a_prefix_is_kept():
+    skipped, _, glued = unmatched(
+        ["open", "window", "come", "inside"], ["brumtasilopenwindaw", "comeinside"]
+    )
+    assert not skipped
+    assert glued and glued[0][0] == 0

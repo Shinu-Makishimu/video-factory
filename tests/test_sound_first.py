@@ -346,6 +346,9 @@ def test_waveform():
 @pytest.mark.parametrize(
     "drafts,winner,tries",
     [
+        (["glued", "good", "raw"], 1, 2),
+        (["glued", "cut", "glued"], 1, 3),
+        (["glued", "glued", "raw"], 1, 3),
         (["cut", "raw", "good", "good"], 2, 3),
         (["cut", "cut", "raw"], 1, 3),
         (["raw", "raw", "wrong"], 1, 3),
@@ -370,16 +373,18 @@ def test_choice_and_old_receipts(tmp_path, monkeypatch, drafts, winner, tries):
     )
     reports = []
     cuts = []
-    write(tmp_path / "selection.json", dict(fallback=True))
+    write(tmp_path / "selection.json", dict(version=2, fallback=True))
     for i, kind in enumerate(drafts):
         folder = tmp_path / str(i)
         folder.mkdir()
         raw = folder / "raw"
         raw.touch()
         write(folder / "draft.json", dict(path=str(raw), sha256=digest(raw)))
-        write(folder / "check.json", dict(seconds=0, choice=None))
+        write(folder / "check.json", dict(version=2, seconds=0, choice=None))
         if kind == "good":
             reports.append(grade(True))
+        elif kind == "glued":
+            reports.append(dict(grade(True), glued=[[0, 4 - i, "woodland"]]))
         elif kind == "wrong":
             reports.append(dict(grade(False), changes=[dict(kind="delete")]))
         else:
@@ -404,7 +409,9 @@ def test_choice_and_old_receipts(tmp_path, monkeypatch, drafts, winner, tries):
     assert result["note"] and result["fallback"] == (winner is None)
     if winner is not None:
         assert result["seed"] == result["attempts"][winner]["seed"]
-        assert result["extra"] == (0 if drafts[winner] == "good" else 4 - winner)
+        assert result["extra"] == (
+            0 if drafts[winner] in ("good", "glued") else 4 - winner
+        )
         assert bool(result["removed_seconds"]) == (drafts[winner] == "cut")
     count = listen.call_count
     assert sound.choose(*args) == result

@@ -11,7 +11,7 @@ from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
 from video_factory.qa import hybrid, speech
 from video_factory.storage import digest, environment, read, write
 
-VERSION = 2
+VERSION = 3
 RATE = 48000
 # The model ends its sound on a whole audio block, a little after the last picture.
 TAIL = 0.2
@@ -83,6 +83,8 @@ def listen(raw, request, unit, cache, row):
                 return None
             reason = "Correct transcript with the shortest remaining extra voice"
 
+    if report.get("glued") and not report.get("extra"):
+        reason = "Possible extra speech attached to a line"
     guide = cache.stage(
         "guide",
         [raw, source, request.get("previous_frame"), unit["duration_seconds"]],
@@ -125,10 +127,12 @@ def extract(folder, raw, cleaned_source, request):
 
 
 def rank(choice):
+    if choice["extra"] and not choice["removed_seconds"]:
+        return 3, choice["extra"]
+    if glued := choice["speech"].get("glued"):
+        return 2, speech.duration({(a, b) for a, b, _ in glued})
     if choice["removed_seconds"]:
         return 1, choice["removed_seconds"]
-    if choice["extra"]:
-        return 2, choice["extra"]
     return 0, 0
 
 

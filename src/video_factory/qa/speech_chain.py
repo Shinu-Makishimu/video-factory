@@ -122,6 +122,41 @@ def once(heard):
     return heard
 
 
+GLUED_LETTERS = 8
+
+
+def plausible(piece, part):
+    """Require at least half of each reading to agree, in order."""
+    if not part or min(len(piece), len(part)) * 2 < max(len(piece), len(part)):
+        return False
+    common = sum(
+        m.size
+        for m in SequenceMatcher(
+            None, piece, part, autojunk=False
+        ).get_matching_blocks()
+    )
+    return 2 * common >= max(len(piece), len(part))
+
+
+def embedded_line(part, pieces):
+    """A long edge can make skipping a short line cheaper than keeping it."""
+    for piece in pieces:
+        # A couple of shared letters cannot establish a line inside a long span.
+        if len(piece) < 5:
+            continue
+        size = len(piece)
+        # A slurred line may be misheard by a letter or two.
+        agree, start = max(
+            (sum(a == b for a, b in zip(piece, part[i : i + size])), -i)
+            for i in range(max(1, len(part) - size + 1))
+        )
+        start = -start
+        stop = start + size
+        if agree * 4 >= size * 3 and max(start, len(part) - stop) >= GLUED_LETTERS:
+            return start, stop, piece
+    return None
+
+
 def unmatched(script, parts):
     """Align joined characters, allowing a free skip only at a span boundary.
 
@@ -146,23 +181,52 @@ def unmatched(script, parts):
 
     cost, skipped = row[-1]
     if not cost:
-        return skipped
-    if cost * 3 > len(target):
-        return None
-    # Global similarity can hide a missing short word or even a whole line.
+        return skipped, True, []
+
     kept = "".join(part for i, part in enumerate(parts) if i not in skipped)
-    covered = set()
-    for start, _, size in SequenceMatcher(
+    covered, aligned = set(), set()
+    for a, b, size in SequenceMatcher(
         None, target, kept, autojunk=False
     ).get_matching_blocks():
-        covered.update(range(start, start + size))
+        covered.update(range(a, a + size))
+        aligned.update(range(b, b + size))
+
+    # Compare against contiguous missing words, never the surrounding dialogue.
+    missing = []
     start = 0
     for word in script:
         end = start + len(word)
         if len(covered.intersection(range(start, end))) * 3 < 2 * len(word):
-            return None
+            if missing and missing[-1][1] == start:
+                missing[-1] = (missing[-1][0], end)
+            else:
+                missing.append((start, end))
         start = end
-    return skipped
+    pieces = [target[a:b] for a, b in missing]
+    complete = not pieces and cost * 3 <= len(target)
+    extra, glued = [], []
+    offset = 0
+    for i, part in enumerate(parts):
+        if i in skipped:
+            match = embedded_line(part, pieces)
+            if match:
+                first, stop, piece = match
+                pieces.remove(piece)
+            else:
+                if not any(plausible(p, part) for p in pieces):
+                    extra.append(i)
+                continue
+        else:
+            hits = [j for j in range(len(part)) if offset + j in aligned]
+            offset += len(part)
+            if not hits:
+                continue
+            first, stop = hits[0], hits[-1] + 1
+        if first >= GLUED_LETTERS:
+            glued.append((i, 0, first))
+        if len(part) - stop >= GLUED_LETTERS:
+            glued.append((i, stop, len(part)))
+    return tuple(extra), complete, glued
 
 
 def ranked(choices, spans, heard, script, limit=4):
