@@ -1,0 +1,15 @@
+{
+  "letters": {"ё": "е"},
+  "languages": {
+    "en": {
+      "equivalents": {"alright": "all right", "wanna": "want to", "ya": "you"},
+      "fillers": ["uh", "um", "erm", "er"],
+      "reactions": ["ha", "haha", "hahaha", "heh", "oh", "ah", "uh", "um", "mmm", "hmm", "hm"]
+    },
+    "ru": {
+      "equivalents": {},
+      "fillers": ["э", "ээ", "эээ", "эм", "мм", "ммм", "хм"],
+      "reactions": ["ха", "хаха", "ах", "ох", "хм", "эм"]
+    }
+  }
+}

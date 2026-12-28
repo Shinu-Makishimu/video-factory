@@ -439,6 +439,10 @@
               "$ref": "#/$defs/text"
             }
           },
+          "speech_direction": {
+            "type": "boolean",
+            "description": "Include explicit timed speaker, language and silence instructions in each H3 clip."
+          },
           "negative_instructions": {
             "type": "array",
             "items": {

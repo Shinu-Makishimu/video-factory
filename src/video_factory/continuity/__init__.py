@@ -3,6 +3,26 @@ def bindings(s):
     return list(enumerate(s["references"], 1 + offset))
 
 
+def speech_direction(actions):
+    elapsed = 0
+    windows = []
+    for action in actions:
+        end = elapsed + action["duration_seconds"]
+        if line := action.get("_speech"):
+            windows.append(
+                f"{elapsed:g}-{end:g}s {line['speaker']} only in {line['language']}"
+            )
+        elapsed = end
+    if not windows:
+        return "Audio: no speech or narration throughout. Keep mouths closed. Ambient sound only."
+    return (
+        "Audio: "
+        + "; ".join(windows)
+        + ". Say only the scripted words once. Listeners keep mouths closed. "
+        "Outside these windows, no voices or mouth movement. Keep ambient sound."
+    )
+
+
 def prompt(s, ordered=None):
     ordered = bindings(s) if ordered is None else ordered
     common = []
@@ -40,6 +60,8 @@ def prompt(s, ordered=None):
         common.append("Constraints: " + "; ".join(s["constraints"]) + ".")
     if s.get("negative_instructions"):
         common.append("Avoid: " + "; ".join(s["negative_instructions"]) + ".")
+    if s.get("speech_direction"):
+        common.append(speech_direction(s["actions"]))
     states = dict(s.get("props", {}))
     elapsed = 0
     actions = []
