@@ -39,6 +39,7 @@ Implemented independent scene generation and reuse, selective regeneration, hard
 - Evaluate phoneme timing and fixed mouth placement across longer performances. Validate tracked contexts on moving faces.
 - Test multi-scene GPU recovery and identity consistency in a separately authorized long render.
 - Add transitions with explicit audio envelopes, versioned character libraries and bounded upscaling.
+- Choose the upscaler by a blind comparison with plain resizing on finished takes. Measure added noise, flicker and face changes, and ship none if none wins.
 - Verify clean installations and compatibility across supported platforms, review source provenance and licenses, then agree on a license before publication.
 
 ## 7.3 Continuity and repair
