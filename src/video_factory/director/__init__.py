@@ -8,6 +8,8 @@ from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
 
 FPS = 24
+GROUPS = ("cast", "places", "props", "setups")
+FILES = ("picture", "voice_sample", "file")
 SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
@@ -33,29 +35,64 @@ def pictures(entry):
     return [value] if isinstance(value, str) else value
 
 
+def person(doc, shot, name):
+    """Return the scenario name and the entry for the look worn in this shot."""
+    base = doc["cast"][name]
+    look = shot.get("wear", {}).get(name)
+    if not look:
+        return name, base
+    return f"{name}_{look}", {**base, **base["looks"][look]}
+
+
+def anchored(value, folder):
+    """Make every authored file path absolute, relative to the file that names it."""
+    if isinstance(value, list):
+        return [anchored(v, folder) for v in value]
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for key, item in value.items():
+        if key in FILES and isinstance(item, str):
+            item = str((folder / item).resolve())
+        elif key in FILES and isinstance(item, list):
+            item = [str((folder / v).resolve()) for v in item if isinstance(v, str)]
+        result[key] = anchored(item, folder)
+    return result
+
+
 def load(path):
     path = Path(path).resolve()
-    doc = read(path)
+    doc = anchored(read(path), path.parent)
+    if not isinstance(doc, dict):
+        raise ValueError("Expected a JSON object")
+    if "library" in doc:
+        source = (path.parent / doc.pop("library")).resolve()
+        shared = anchored(read(source), source.parent)
+        if {"library", "shots", "title"} & shared.keys():
+            raise ValueError("A library holds shared entries, not shots")
+        for group in GROUPS:
+            if group in shared or group in doc:
+                doc[group] = {**shared.get(group, {}), **doc.get(group, {})}
+        doc = {**shared, **doc}
     check(doc, 1, "direction")
-    for group in ("cast", "places", "props"):
+    for group in GROUPS:
         doc.setdefault(group, {})
-    entries = [
-        *doc["cast"].values(),
-        *doc["places"].values(),
-        *doc["props"].values(),
-        *doc["setups"].values(),
-        *(s[k] for s in doc["shots"] for k in ("start", "end") if k in s),
-    ]
-    for entry in entries:
-        if "picture" in entry:
-            files = [str((path.parent / p).resolve()) for p in pictures(entry)]
-            for file in files:
-                if not Path(file).is_file():
-                    raise ValueError(f"Missing picture {file}")
-            entry["picture"] = files if isinstance(entry["picture"], list) else files[0]
-    if "file" in doc.get("music", {}):
-        doc["music"]["file"] = str((path.parent / doc["music"]["file"]).resolve())
+    missing = [f for f in files(doc) if not Path(f).is_file()]
+    if missing:
+        raise ValueError("Missing files " + ", ".join(missing))
     return doc
+
+
+def files(value):
+    if isinstance(value, list):
+        for item in value:
+            yield from files(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key in FILES:
+                yield from [item] if isinstance(item, str) else item
+            else:
+                yield from files(item)
 
 
 def review(doc):
@@ -81,6 +118,9 @@ def review(doc):
         for kind, used in (("cast", cast), ("props", props)):
             for unknown in sorted(set(used) - doc[kind].keys()):
                 problems.append(where + f"{unknown} is not in {kind}")
+        for who, look in shot.get("wear", {}).items():
+            if who not in cast or look not in doc["cast"].get(who, {}).get("looks", {}):
+                problems.append(where + f"{who} has no look {look} here")
         before = {k: states[k] for k in props if k in states}
         beats = []
         changes = 0
@@ -225,6 +265,8 @@ def orders(doc, shots):
             ):
                 for entry in names:
                     item = doc[group][entry]
+                    if group == "cast":
+                        item = person(doc, shot["shot"], entry)[1]
                     numbers = []
                     for picture in pictures(item):
                         refs.append(picture)
@@ -242,7 +284,7 @@ def orders(doc, shots):
                 "every object that is not mentioned exactly as they are. "
                 f"New picture: {frame['show']}. "
                 + " ".join(lines)
-                + f" Each character appears once. Style: {doc['style']}. No text.",
+                + " Each character appears once. Same softness, contrast and grain as Reference 1. No text.",
                 check=frame.get("check", []),
             )
     return result
@@ -253,7 +295,10 @@ def scenario(doc, shots, keyframes):
     width, height = SIZES[doc.get("format", "16:9")]
     assets = {}
     characters = {}
-    for name, item in doc["cast"].items():
+    people = {}
+    for shot in shots:
+        people.update(person(doc, shot["shot"], name) for name in shot["cast"])
+    for name, item in people.items():
         files = pictures(item)
         for i, file in enumerate(files):
             assets[f"cast-{name}-{i}"] = file
@@ -276,14 +321,16 @@ def scenario(doc, shots, keyframes):
     for shot in shots:
         source = shot["shot"]
         setup = doc["setups"][shot["setup"]]
+        names = {name: person(doc, source, name)[0] for name in shot["cast"]}
+        cast = list(names.values())
         references = [
             dict(
                 asset=f"cast-{name}-{i}",
                 role="character",
-                description=f"{name}, {doc['cast'][name].get('match', MATCH)}",
+                description=f"{name}, {people[name].get('match', MATCH)}",
             )
-            for name in shot["cast"]
-            for i in range(len(pictures(doc["cast"][name])))
+            for name in cast
+            for i in range(len(pictures(people[name])))
         ] + [
             dict(
                 asset="prop-" + name,
@@ -302,7 +349,7 @@ def scenario(doc, shots, keyframes):
                 action=beat["do"],
             )
             for key, value in (
-                ("actors", beat["who"]),
+                ("actors", [names[n] for n in beat["who"]]),
                 ("emotion", beat.get("feel")),
                 ("camera", beat.get("camera")),
                 ("transitions", beat["transitions"]),
@@ -314,7 +361,7 @@ def scenario(doc, shots, keyframes):
                 dialogue.append(
                     dict(
                         action_id=action["id"],
-                        speaker=say["who"],
+                        speaker=names[say["who"]],
                         language=doc.get("language", "English"),
                         text=say["text"],
                         emotion=say.get("tone", "natural"),
@@ -324,7 +371,7 @@ def scenario(doc, shots, keyframes):
         keep = [
             "Same set, same camera and same clothing for the whole take",
             "Everything not mentioned stays still and keeps its shape, number and place",
-            "Characters in view: " + (", ".join(shot["cast"]) or "none"),
+            "Characters in view: " + (", ".join(cast) or "none"),
             *(f"{k}: {doc['props'][k]['look']}" for k in source.get("props", [])),
             *source.get("keep", []),
         ]
@@ -333,7 +380,7 @@ def scenario(doc, shots, keyframes):
         scene = dict(
             id=shot["id"],
             duration_seconds=shot["frames"] / FPS,
-            cast=shot["cast"],
+            cast=cast,
             references=references,
             starting_frame={"strategy": "generated"},
             environment=doc["places"][setup["place"]]["look"],

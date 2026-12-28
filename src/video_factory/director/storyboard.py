@@ -8,9 +8,11 @@ from video_factory.postprocessing import fingerprint
 from video_factory.qa import semantic
 from video_factory.storage import digest, read, write
 
+from .restore import restore
 from .sheet import sheet
 
 STEP = 7919
+RESTORE_VERSION = 1
 
 
 def fit(source, size, folder):
@@ -64,6 +66,11 @@ def draw(provider, order, size, seed, takes, folder, config):
             prompt=order["prompt"],
         )
         path = provider.submit("image", request, dest, None)
+        if order["base"]:
+            # Repeated edits sharpen the whole picture. Keep the set itself exact.
+            edited, path = path, dest / f"restored-{RESTORE_VERSION}.png"
+            if not path.exists():
+                restore(order["refs"][0], edited, path)
         key = fingerprint([digest(path), order["check"], config.get("vision_model")])
         receipt = dest / f"check-{key[:16]}.json"
         if receipt.exists():

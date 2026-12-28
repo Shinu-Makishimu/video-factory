@@ -21,6 +21,7 @@
 !/schemas/scenario.v3.schema.json
 !/schemas/scenario.v4.schema.json
 !/schemas/revision.v1.schema.json
+!/schemas/direction.v1.schema.json
 !/src/video_factory/qa/speech_rules.json
 .venv/
 venv/

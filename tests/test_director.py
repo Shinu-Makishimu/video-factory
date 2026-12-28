@@ -1,0 +1,266 @@
+from copy import deepcopy
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from video_factory.configuration import check
+from video_factory.director import load, orders, review, scenario
+from video_factory.director import storyboard as board
+from video_factory.director.restore import restore
+from video_factory.director.sheet import sheet
+from video_factory.images import read_image, write_image
+from video_factory.planner import plan
+from video_factory.storage import write
+
+
+@pytest.fixture
+def doc(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VIDEO_FACTORY_CONFIG", raising=False)
+    for name in ("robot", "robot-painted", "yard"):
+        Image.new("RGB", (64, 64), "gray").save(name + ".png")
+    return {
+        "direction": 1,
+        "title": "Yard",
+        "seed": 5,
+        "style": "paper model",
+        "cast": {
+            "robot": {
+                "look": "tin robot",
+                "voice": "low",
+                "picture": "robot.png",
+                "looks": {
+                    "painted": {"look": "green robot", "picture": "robot-painted.png"}
+                },
+            },
+            "bird": {"look": "paper bird"},
+        },
+        "places": {"yard": {"look": "a yard", "picture": "yard.png"}},
+        "props": {"box": {"look": "one box", "starts": "closed"}},
+        "setups": {
+            "wide": {"place": "yard", "camera": "locked wide shot"},
+            "close": {"place": "yard", "camera": "locked close shot"},
+        },
+        "shots": [
+            {
+                "id": "open",
+                "setup": "wide",
+                "cast": ["robot", "bird"],
+                "props": ["box"],
+                "start": {"show": "robot beside a closed box"},
+                "end": {
+                    "show": "the box is open",
+                    "check": [{"ask": "Is the box open?", "is": True}],
+                },
+                "beats": [
+                    {"do": "Robot lifts the lid", "change": {"box": "open"}},
+                    {
+                        "do": "Robot nods",
+                        "say": {"who": "robot", "text": "There it is"},
+                    },
+                ],
+            },
+            {
+                "id": "look",
+                "setup": "wide",
+                "cast": ["robot"],
+                "props": ["box"],
+                "beats": [{"do": "Robot looks inside", "seconds": 4}],
+                "check": [{"ask": "How many robots?", "is": 1, "at": "all"}],
+            },
+            {
+                "id": "stay",
+                "setup": "wide",
+                "cast": ["robot"],
+                "beats": [{"do": "Robot waits", "seconds": 7}],
+                "check": [{"ask": "How many robots?", "is": 1, "at": 2}],
+            },
+        ],
+    }
+
+
+def compiled(doc):
+    write("film.json", doc)
+    loaded = load("film.json")
+    shots, notes = review(loaded)
+    return loaded, shots, notes
+
+
+def frames(keys):
+    result = {}
+    for name in keys:
+        Image.new("RGB", (1024, 576)).save(name + ".png")
+        result[name] = name + ".png"
+    return result
+
+
+def test_scenario_plans_offline(doc):
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert list(keys) == ["set.wide", "open.start", "open.end"]
+    assert keys["open.start"]["base"] == "set.wide"
+    assert keys["open.end"]["base"] == "open.start"
+    v4 = scenario(loaded, shots, frames(keys))
+    check(v4)
+    write("job.json", v4)
+    first, second, third = plan("job.json")["units"]
+    settings = first["request"]["settings"]
+    assert settings["image_prompt_type"] == "SE"
+    assert settings["image_end"].endswith("open.end.png")
+    assert "<Picture 3>: character" in settings["prompt"]
+    # The end picture must be the last visible frame, not hidden in padding.
+    assert "keep_frames" not in first["request"]
+    assert second["request"]["settings"]["image_start"].endswith("open.end.png")
+    assert not second["previous_frame"]
+    assert third["previous_frame"]
+    assert (
+        third["request"]["keep_frames"] + 1
+        == (third["request"]["settings"]["video_length"])
+    )
+    assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
+
+
+def test_state_carries_between_shots(doc):
+    _, shots, _ = compiled(doc)
+    assert shots[0]["before"] == {"box": "closed"}
+    assert shots[0]["beats"][0]["transitions"] == {
+        "box": {"from": "closed", "to": "open"}
+    }
+    assert shots[1]["before"] == {"box": "open"}
+
+
+def test_look_replaces_picture_and_speaker(doc):
+    doc["shots"][0]["wear"] = {"robot": "painted"}
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert keys["open.start"]["refs"][0].endswith("robot-painted.png")
+    v4 = scenario(loaded, shots, frames(keys))
+    assert v4["scenes"][0]["dialogue"][0]["speaker"] == "robot_painted"
+    assert v4["characters"]["robot_painted"]["appearance"] == "green robot. Voice: low"
+    assert v4["scenes"][1]["cast"] == ["robot"]
+
+
+@pytest.mark.parametrize(
+    "path, value, message",
+    [
+        (("shots", 0, "setup"), "none", "unknown setup"),
+        (("shots", 0, "beats", 0, "change"), {"box": "closed"}, "already"),
+        (("shots", 0, "beats", 0, "change"), {"lamp": "on"}, "not a prop"),
+        (("shots", 0, "cast"), ["bird"], "speaker robot"),
+        (("shots", 0, "wear"), {"bird": "red"}, "no look"),
+        (("shots", 1, "setup"), "close", "change of setup"),
+        (("shots", 1, "id"), "open", "duplicate"),
+        (("shots", 1, "beats", 0, "seconds"), 20, None),
+        (("shots", 2, "check", 0, "at"), 60, "outside the shot"),
+        (("shots", 0, "start", "from"), "stay.end", "no earlier keyframe"),
+    ],
+)
+def test_logic_errors(doc, path, value, message):
+    bad = deepcopy(doc)
+    node = bad
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    if message is None:
+        compiled(bad)
+        return
+    with pytest.raises(ValueError, match=message):
+        compiled(bad)
+
+
+def test_episode_shares_a_library(doc, tmp_path):
+    (tmp_path / "series").mkdir()
+    (tmp_path / "robot.png").rename(tmp_path / "series" / "robot.png")
+    shared = {k: doc.pop(k) for k in ("cast", "places", "props", "setups", "style")}
+    shared["cast"]["robot"].pop("looks")
+    shared["places"]["yard"].pop("picture")
+    write("series/library.json", shared)
+    doc["library"] = "series/library.json"
+    doc["cast"] = {"bird": {"look": "blue paper bird"}}
+    loaded, shots, _ = compiled(doc)
+    assert loaded["cast"]["bird"]["look"] == "blue paper bird"
+    assert loaded["cast"]["robot"]["picture"].endswith("robot.png")
+    assert len(shots) == 3
+    write("series/library.json", dict(shared, shots=[]))
+    with pytest.raises(ValueError, match="not shots"):
+        compiled(doc)
+
+
+def test_missing_picture(doc):
+    doc["cast"]["robot"]["picture"] = "none.png"
+    with pytest.raises(ValueError, match="Missing files"):
+        compiled(doc)
+
+
+def test_rushed_line(doc):
+    doc["shots"][0]["beats"][1].update(
+        seconds=1, say={"who": "robot", "text": "one two three four five six"}
+    )
+    with pytest.raises(ValueError, match="too many words"):
+        compiled(doc)
+
+
+class Painter:
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, kind, settings, folder, mode):
+        path = folder / "opening.png"
+        if not path.exists():
+            self.jobs.append(settings)
+            Image.new("RGB", (32, 32), (len(self.jobs), 0, 0)).save(path)
+        return path
+
+
+def answers(*passed):
+    return [dict(passed=p, weight="must", ask="?", reason="r") for p in passed]
+
+
+def test_keyframe_retakes_keep_best(tmp_path, monkeypatch):
+    replies = iter([answers(False, False), answers(True, False), answers(False, False)])
+    monkeypatch.setattr(board.semantic, "verify", lambda *a, **k: next(replies))
+    order = {
+        "a": dict(refs=[], base=None, prompt="x", check=[{"ask": "?", "is": True}])
+    }
+    painter = Painter()
+    args = (order, (32, 32), 1, 3, tmp_path / "k", tmp_path, {"vision_model": "m"})
+    _, rows = board.storyboard(painter, *args)
+    assert rows[0]["take"] == 1 and rows[0]["ok"] is False
+    assert len({j["seed"] for j in painter.jobs}) == 3
+    # Pictures and answers are both reused, so no reply is requested again.
+    _, again = board.storyboard(painter, *args)
+    assert again[0]["path"] == rows[0]["path"] and len(painter.jobs) == 3
+
+
+def test_restore_keeps_untouched_pixels(tmp_path):
+    rng = np.random.default_rng(1)
+    base = rng.integers(60, 120, (180, 320, 3), np.uint8)
+    edited = np.clip(base * 1.3 + 9, 0, 255).astype(np.uint8)
+    edited[60:120, 200:260] = (0, 0, 255)
+    write_image(tmp_path / "base.png", base)
+    write_image(tmp_path / "edited.png", edited)
+    target = tmp_path / "out.png"
+    assert 0 < restore(tmp_path / "base.png", tmp_path / "edited.png", target) < 0.4
+    result = read_image(target)
+    assert (result[:, :150] == base[:, :150]).all()
+    assert result[90, 230, 2] > 180 and result[90, 230, 1] < 60
+
+
+def test_missing_checker_is_not_a_pass(tmp_path, monkeypatch):
+    order = {
+        "a": dict(refs=[], base=None, prompt="x", check=[{"ask": "?", "is": True}])
+    }
+    painter = Painter()
+    _, rows = board.storyboard(
+        painter, order, (32, 32), 1, 3, tmp_path / "k", tmp_path, {}
+    )
+    assert rows[0]["ok"] is None and "vision_model" in rows[0]["unavailable"]
+    assert len(painter.jobs) == 1
+
+
+def test_sheet_has_no_empty_columns(tmp_path):
+    Image.new("RGBA", (100, 50)).save(tmp_path / "a.png")
+    row = dict(label="кадр", path=tmp_path / "a.png", ok=None)
+    with Image.open(sheet([row] * 2, tmp_path / "s.jpg", width=100)) as image:
+        assert image.size == (206, 76)
