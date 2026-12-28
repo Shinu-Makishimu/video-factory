@@ -2,12 +2,13 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import numpy as np
 import pytest
 
 from video_factory import generation
 from video_factory.postprocessing import Cache
 from video_factory.qa import continuity, hybrid, semantic, speech, speech_worker
-from video_factory.qa.speech_chain import reactions
+from video_factory.qa.speech_chain import reactions, removals
 from video_factory.storage import environment, read, write
 
 
@@ -199,3 +200,65 @@ def test_combined_rank(tmp_path, configured, monkeypatch):
     assert entry["speech"]["passed"] and entry["continuity"]["blocked"]
     assert len(entry["attempts"]) == 3
     assert entry["attempts"][2]["speech"]["failed_must"] == 1
+
+
+def test_surplus_speech_is_cut_only_at_pauses():
+    spans = [[0.0, 1.0], [1.5, 3.0], [3.05, 4.0]]
+    choices = removals(spans, 3)
+    assert choices[0] == [spans[1], spans[2]]
+    assert [spans[0]] in choices
+    # Nothing separates the last two, and one second cannot hold ten words.
+    assert [spans[2]] not in choices
+    assert removals(spans, 10) == [[spans[0]]]
+    assert removals(spans[:1], 1) == []
+
+
+def test_removed_speech_becomes_room_tone():
+    rate = 1000
+    noise = np.random.default_rng(1).normal(0, 0.01, (4 * rate, 2)).astype(np.float32)
+    voice = noise.copy()
+    voice[1000:1500] += 0.5
+    voice[2500:3000] += 0.5
+    # The tail of a word fades into the pause and must not be looped.
+    voice[1500:1700] += 0.1
+    spans = [[1.0, 1.5], [2.5, 3.0]]
+    result = speech.hush(voice, spans, [spans[1]], rate)
+    assert (result[:1580] == voice[:1580]).all()
+    assert np.abs(result[1700:]).max() < 0.06
+    assert result[2500:3000].std() > 0.005
+    crowded = [[0.0, 2.0], [2.2, 4.0]]
+    assert speech.hush(voice, crowded, [crowded[1]], rate) is None
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_a_babbling_take_is_cleaned_after_the_last_retry(
+    tmp_path, configured, monkeypatch, found
+):
+    shot = dict(unit("round"), request=dict(settings=dict(seed=1)))
+    snapshot = dict(units=[shot], continuity=dict(mode="strict", limit=1))
+    write("qa.json", dict(frames=20, fps=20, size=[64, 64], flags=[]))
+    write("clean", "round")
+
+    def render(current, i, master=None):
+        write(f"native{i}", f"round babble number {i}")
+        return str(master or i), dict(master=str(master or f"native{i}"), qa="qa.json")
+
+    def recognize(folder, name, cfg, source, output, **kw):
+        write(output, [observation(read(source))])
+
+    monkeypatch.setattr(hybrid, "worker", recognize)
+    monkeypatch.setattr(
+        continuity, "assess", lambda u, e, s, *a: (dict(blocked=False, incidents=[]), s)
+    )
+    clean = Mock(return_value=("clean", [[1, 2]]) if found else None)
+    monkeypatch.setattr(speech, "clean", clean)
+    src, entry, _ = generation.guarded(
+        snapshot, shot, render, None, {}, tmp_path / "status.json"
+    )
+    assert src == ("clean" if found else "0")
+    assert entry["continuity"]["blocked"] is not found
+    assert len(entry["attempts"]) == 2 + found
+    assert clean.call_count == (1 if found else 2)
+    if found:
+        assert entry["attempts"][-1]["cleaned"]
+        assert entry["speech"]["removed"] == [[1, 2]]

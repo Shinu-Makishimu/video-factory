@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from .speech_chain import align
+    from .speech_chain import align, removals, said
 else:
-    from speech_chain import align
+    from speech_chain import align, removals, said
 
 
 def samples(path, rate, channels):
@@ -277,6 +277,38 @@ def align_scenes(slots, results, regions, variants, recognize):
             )
 
 
+def isolate(spec, device):
+    """Find speech whose removal leaves exactly the script."""
+    import whisper
+    from silero_vad import get_speech_timestamps, load_silero_vad
+    from whisper.tokenizer import TO_LANGUAGE_CODE
+
+    audio = samples(spec["input"], 16000, 1)
+    regions = get_speech_timestamps(
+        audio, load_silero_vad(), min_speech_duration_ms=160, speech_pad_ms=30
+    )
+    spans = [[r["start"] / 16000, r["end"] / 16000] for r in regions]
+    script = said(spec["script"])
+    wanted = spec["language"].strip().lower()
+    language = TO_LANGUAGE_CODE.get(wanted, wanted)
+    model = None
+    for remove in removals(spans, len(script)):
+        model = model or recognizer(Path(spec["model"]), device)
+        cut = audio.clone()
+        for start, end in remove:
+            cut[round(start * 16000) : round(end * 16000)] = 0
+        mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(cut), model.dims.n_mels)
+        heard = model.decode(
+            mel.to(device),
+            whisper.DecodingOptions(
+                language=language, without_timestamps=True, fp16=False, sample_len=160
+            ),
+        ).text
+        if said(heard) == script:
+            return dict(spans=spans, remove=remove, heard=heard)
+    return dict(spans=spans, remove=[], heard="")
+
+
 def separate(spec, device):
     import soundfile as sf
     import torch
@@ -326,6 +358,7 @@ if __name__ == "__main__":
         if "ranges" in job:
             separate(job, target)
         else:
+            work = isolate if "script" in job else listen
             Path(job["output"]).write_text(
-                json.dumps(listen(job, target)), encoding="utf8"
+                json.dumps(work(job, target)), encoding="utf8"
             )

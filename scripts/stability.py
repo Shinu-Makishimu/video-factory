@@ -43,7 +43,8 @@ def summary(states):
         shots=len(takes),
         first_take=sum(t[0]["eligible"] for t in takes),
         accepted=sum(any(a["eligible"] for a in t) for t in takes),
-        takes=sum(map(len, takes)),
+        takes=sum(not a.get("cleaned") for t in takes for a in t),
+        speech_cleaned=sum(bool(a.get("cleaned")) for t in takes for a in t),
         rejected_by=dict(Counter(r for t in takes for a in t for r in reasons(a))),
     )
 

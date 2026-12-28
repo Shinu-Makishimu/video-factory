@@ -82,6 +82,37 @@ def hesitation_only(expected, heard, language):
     return any(x == y for x in a for y in b)
 
 
+def said(text):
+    return [w for w in words(text) if w not in reactions()]
+
+
+def removals(spans, count):
+    """List the parts of a take that may be surplus speech, largest first.
+
+    Speech is only cut at pauses, and what stays must have time for every word.
+    """
+    if not 2 <= len(spans) <= 8:
+        return []
+    n = len(spans)
+    kept = {tuple(range(i, j)) for i in range(n) for j in range(i + 1, n + 1)}
+    kept |= {
+        tuple(k for k in range(n) if not i <= k < j)
+        for i in range(1, n)
+        for j in range(i + 1, n)
+    }
+    choices = []
+    for keep in kept - {tuple(range(n))}:
+        edges = [i for i in range(1, n) if (i in keep) != (i - 1 in keep)]
+        if any(spans[i][0] - spans[i - 1][1] < 0.18 for i in edges):
+            continue
+        length = sum(spans[i][1] - spans[i][0] for i in keep)
+        if length >= count / 6:
+            choices.append((length, keep))
+    return [
+        [spans[i] for i in range(n) if i not in keep] for _, keep in sorted(choices)
+    ]
+
+
 def align(lines, spans, language, variants, recognize):
     """Require a full transcript and a unique partition into complete lines.
 

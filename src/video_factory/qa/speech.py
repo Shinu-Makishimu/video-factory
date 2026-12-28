@@ -3,9 +3,13 @@
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
+
 from video_factory.planner import dialogue_slots
+from video_factory.postprocessing import media
 from video_factory.qa import hybrid
 from video_factory.qa.speech_chain import normalize, reactions, words
 from video_factory.storage import digest, environment, read
@@ -152,6 +156,106 @@ def grade(unit, rows):
     )
 
 
+def listener(config):
+    if not config.get("speech_model") or not config.get("python"):
+        raise ValueError("Configure speech_model and worker python")
+    model = Path(config["speech_model"])
+    if model.is_dir():
+        model /= "model.safetensors"
+    cfg = dict(model=str(model), python=str(config["python"]), device="cpu")
+    if config.get("speech_packages"):
+        cfg["packages"] = str(config["speech_packages"])
+    return model, cfg
+
+
+def hush(audio, spans, remove, rate=48000):
+    """Lay the take's own room tone over removed speech."""
+    seconds = len(audio) / rate
+    kept = [s for s in spans if s not in remove]
+    edges = [(0, 0), *spans, (seconds, seconds)]
+    # A pause holds the tail of the last word: loop its quietest piece only.
+    size, step = rate // 4, rate // 50
+    pieces = [
+        audio[i : i + size]
+        for a, b in pairwise(edges)
+        for i in range(
+            round((a[1] + 0.08) * rate), round((b[0] - 0.08) * rate) - size, step
+        )
+    ]
+    if not pieces:
+        return None
+    tone = min(pieces, key=lambda piece: np.abs(piece).max())
+    # Played there and back again, the loop has no seam.
+    loop = np.concatenate([tone, tone[::-1]])
+    fade = rate // 20
+    result = audio.copy()
+    for a, b in {
+        (
+            max([k[1] + 0.08 for k in kept if k[1] <= s[0]], default=0),
+            min([k[0] - 0.08 for k in kept if k[0] >= s[1]], default=seconds),
+        )
+        for s in remove
+    }:
+        i, j = round(a * rate), min(round(b * rate), len(audio))
+        if j <= i:
+            continue
+        filler = np.resize(loop, (j - i, audio.shape[1]))
+        weight = np.ones(j - i, np.float32)
+        ramp = np.linspace(0, 1, max(0, min(fade, (j - i) // 2)), dtype=np.float32)
+        if i:
+            weight[: len(ramp)] = ramp
+        if j < len(audio):
+            weight[j - i - len(ramp) :] = ramp[::-1]
+        weight = weight[:, None]
+        result[i:j] = audio[i:j] * (1 - weight) + filler * weight
+    return result
+
+
+def clean(src, unit, config, cache):
+    """Remove words nobody wrote from a take. Return None when that is unsafe."""
+    lines = unit.get("dialogue", [])
+    languages = {line["language"] for line in lines}
+    if len(languages) != 1 or unit["duration_seconds"] > 30:
+        return None
+    model, cfg = listener(config)
+    script = " ".join(line["text"] for line in lines)
+
+    def find(folder):
+        output = folder / "surplus.json"
+        hybrid.worker(
+            folder,
+            "surplus",
+            cfg,
+            src,
+            output,
+            script=script,
+            language=next(iter(languages)),
+        )
+        return output
+
+    stat = model.stat()
+    key = [digest(src), script, sorted(languages), cfg, stat.st_mtime_ns, 1]
+    found = read(cache.stage("surplus", key, find))
+    if not found["remove"]:
+        return None
+
+    def cut(folder):
+        audio = hush(hybrid.pcm(src), found["spans"], found["remove"])
+        if audio is None:
+            raise ValueError("No room tone in this take")
+        track = folder / "audio.f32"
+        audio.astype(np.float32).tofile(track)
+        return media.ff(
+            folder / "raw.mp4",
+            *("-i", Path(src).resolve()),
+            *("-f", "f32le", "-ar", 48000, "-ac", 2, "-i", track),
+            *("-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"),
+            *("-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"),
+        )
+
+    return cache.stage("cleaned", [digest(src), found, 2], cut), found["remove"]
+
+
 def inspect(src, unit, config, cache):
     report = dict(
         device="cpu",
@@ -159,14 +263,7 @@ def inspect(src, unit, config, cache):
         failed_prefer=0,
     )
     try:
-        if not config.get("speech_model") or not config.get("python"):
-            raise ValueError("Configure speech_model and worker python")
-        model = Path(config["speech_model"])
-        if model.is_dir():
-            model /= "model.safetensors"
-        cfg = dict(model=str(model), python=str(config["python"]), device="cpu")
-        if config.get("speech_packages"):
-            cfg["packages"] = str(config["speech_packages"])
+        model, cfg = listener(config)
         slots = list(windows(unit))
 
         def make(folder):
