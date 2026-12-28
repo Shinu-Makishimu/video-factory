@@ -44,6 +44,62 @@ def person(doc, shot, name):
     return f"{name}_{look}", {**base, **base["looks"][look]}
 
 
+def visible(doc, names):
+    return [n for n in names if not doc["cast"][n].get("unseen")]
+
+
+def portraits(doc, shots):
+    """Order one picture for every used character or look that has none."""
+    result = {}
+    alone = [{"ask": "How many characters are in the picture?", "is": 1}]
+    tail = (
+        "Full body from head to feet, standing relaxed, facing the camera, neutral "
+        f"face, plain light grey studio background. Style: {doc['style']}. No text."
+    )
+    for shot in shots:
+        for name in visible(doc, shot["cast"]):
+            entry = doc["cast"][name]
+            if "picture" not in entry:
+                result.setdefault(
+                    name,
+                    dict(
+                        refs=[],
+                        base=None,
+                        prompt=f"One single character, alone. {entry['look']}. {tail}",
+                        check=alone,
+                    ),
+                )
+            look = shot["shot"].get("wear", {}).get(name)
+            if look and not {"picture", "match"} & entry["looks"][look].keys():
+                drawn = "picture" not in entry
+                result.setdefault(
+                    f"{name}.{look}",
+                    dict(
+                        refs=[] if drawn else pictures(entry)[:1],
+                        base=name if drawn else None,
+                        prompt="The same character as in Reference 1, same face and "
+                        f"build. New look: {person(doc, shot['shot'], name)[1]['look']}. {tail}",
+                        check=alone,
+                        whole=True,
+                    ),
+                )
+    return result
+
+
+def cast_pictures(doc, drawn):
+    """Return the direction with the drawn portraits as character pictures."""
+    cast = {k: dict(v) for k, v in doc["cast"].items()}
+    for key, file in drawn.items():
+        name, _, look = key.partition(".")
+        if look:
+            looks = dict(cast[name]["looks"])
+            looks[look] = dict(looks[look], picture=str(file))
+            cast[name]["looks"] = looks
+        else:
+            cast[name]["picture"] = str(file)
+    return dict(doc, cast=cast)
+
+
 def anchored(value, folder):
     """Make every authored file path absolute, relative to the file that names it."""
     if isinstance(value, list):
@@ -152,6 +208,9 @@ def review(doc):
             beats.append(
                 dict(beat, frames=round(length * FPS), who=who, transitions=transitions)
             )
+        speakers = {b["say"]["who"] for b in shot["beats"] if "say" in b}
+        if set(cast) <= doc["cast"].keys() and len(speakers) > len(visible(doc, cast)):
+            problems.append(where + "every voice needs a visible character in the shot")
         start = shot.get("start")
         same = previous and previous["setup"] == shot["setup"]
         continued = False
@@ -260,7 +319,7 @@ def orders(doc, shots):
             refs = []
             lines = []
             for group, names in (
-                ("cast", shot["cast"]),
+                ("cast", visible(doc, shot["cast"])),
                 ("props", shot["shot"].get("props", [])),
             ):
                 for entry in names:
@@ -377,7 +436,8 @@ def scenario(doc, shots, keyframes, recordings=None):
         keep = [
             "Same set, same camera and same clothing for the whole take",
             "Everything not mentioned stays still and keeps its shape, number and place",
-            "Characters in view: " + (", ".join(cast) or "none"),
+            "Characters in view: "
+            + (", ".join(names[n] for n in visible(doc, shot["cast"])) or "none"),
             *(f"{k}: {doc['props'][k]['look']}" for k in source.get("props", [])),
             *source.get("keep", []),
         ]

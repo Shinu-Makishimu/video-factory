@@ -120,6 +120,10 @@
           },
           "voice_sample": {
             "$ref": "#/$defs/text"
+          },
+          "unseen": {
+            "type": "boolean",
+            "description": "Heard but never shown"
           }
         }
       }

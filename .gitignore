@@ -15,6 +15,7 @@
 !/examples/finish.json
 !/examples/music-video.json
 !/examples/short.json
+!/examples/stability.json
 !/examples/stabilize.json
 !/configs/environment.example.json
 !/configs/h3.json

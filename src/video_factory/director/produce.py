@@ -11,11 +11,12 @@ from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import environment, write
 
-from . import SIZES, load, orders, review, scenario
+from . import SIZES, cast_pictures, load, orders, portraits, review, scenario
 from .storyboard import storyboard
 from .voices import voices
 
 STAGES = ("lint", "storyboard", "scenario", "film")
+PORTRAIT = (768, 1024)
 MUSIC_MODEL = "ace_step_v1_5_turbo_lm_1_7b"
 
 
@@ -94,9 +95,21 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     with exclusive(config.get("lock", root / "factory.lock")), render_server():
         # The designer runs in its own process, so it goes before the WanGP server.
         samples = voices(doc, root / "voices", config) if until != "storyboard" else {}
+        painter = provider or WanGP(config)
+        drawn, faces = storyboard(
+            painter,
+            portraits(doc, shots),
+            PORTRAIT,
+            doc["seed"],
+            takes,
+            root / "keyframes",
+            folder / "cast",
+            config,
+        )
+        doc = cast_pictures(doc, drawn)
         frames, rows = storyboard(
-            provider or WanGP(config),
-            keyframes,
+            painter,
+            orders(doc, shots),
             SIZES[doc.get("format", "16:9")],
             doc["seed"],
             takes,
@@ -108,7 +121,7 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         storyboard=str(folder / "storyboard.jpg"),
         weak_keyframes={
             r["id"]: r["unavailable"] or [a for a in r["answers"] if not a["passed"]]
-            for r in rows
+            for r in [*faces, *rows]
             if r["unavailable"] or any(r["failed"])
         },
     )

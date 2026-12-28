@@ -6,7 +6,14 @@ import pytest
 from PIL import Image
 
 from video_factory.configuration import check
-from video_factory.director import load, orders, review, scenario
+from video_factory.director import (
+    cast_pictures,
+    load,
+    orders,
+    portraits,
+    review,
+    scenario,
+)
 from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
 from video_factory.director.restore import restore
@@ -277,6 +284,34 @@ def test_missing_checker_is_not_a_pass(tmp_path, monkeypatch):
     )
     assert rows[0]["ok"] is None and "vision_model" in rows[0]["unavailable"]
     assert len(painter.jobs) == 1
+
+
+def test_character_without_a_picture_is_cast_once(doc):
+    robot = doc["cast"]["robot"]
+    del robot["picture"], robot["looks"]["painted"]["picture"]
+    doc["shots"][1]["wear"] = {"robot": "painted"}
+    doc["cast"]["bird"]["unseen"] = True
+    loaded, shots, _ = compiled(doc)
+    jobs = portraits(loaded, shots)
+    assert list(jobs) == ["robot", "robot.painted"]
+    assert jobs["robot.painted"]["base"] == "robot"
+    ready = cast_pictures(loaded, frames(jobs))
+    assert portraits(ready, shots) == {}
+    keys = orders(ready, shots)
+    assert keys["open.start"]["refs"][0] == "robot.png"
+    v4 = scenario(ready, shots, frames(keys))
+    assert v4["assets"]["cast-robot_painted-0"] == "robot.painted.png"
+
+
+def test_unseen_voice_stays_out_of_the_picture(doc):
+    doc["cast"]["bird"]["unseen"] = True
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert not any("paper bird" in k["prompt"] for k in keys.values())
+    doc["shots"][0]["cast"] = ["robot", "bird"]
+    doc["shots"][0]["beats"].append({"do": "x", "say": {"who": "bird", "text": "Hey"}})
+    with pytest.raises(ValueError, match="visible character"):
+        compiled(doc)
 
 
 def test_sheet_has_no_empty_columns(tmp_path):

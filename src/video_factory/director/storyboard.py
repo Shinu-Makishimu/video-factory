@@ -66,7 +66,7 @@ def draw(provider, order, size, seed, takes, folder, config):
             prompt=order["prompt"],
         )
         path = provider.submit("image", request, dest, None)
-        if order["base"]:
+        if order["base"] and not order.get("whole"):
             # Repeated edits sharpen the whole picture. Keep the set itself exact.
             edited, path = path, dest / f"restored-{RESTORE_VERSION}.png"
             if not path.exists():
