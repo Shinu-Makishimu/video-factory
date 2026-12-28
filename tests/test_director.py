@@ -23,7 +23,7 @@ from video_factory.director.sheet import sheet
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
 from video_factory.postprocessing import media
-from video_factory.storage import DATA, read, write
+from video_factory.storage import DATA, environment, read, write
 
 
 @pytest.fixture
@@ -255,6 +255,131 @@ def test_keyframe_retakes_keep_best(tmp_path, monkeypatch):
     # Pictures and answers are both reused, so no reply is requested again.
     _, again = board.storyboard(painter, *args)
     assert again[0]["path"] == rows[0]["path"] and len(painter.jobs) == 3
+
+
+def test_identity_retakes_and_cache(doc, tmp_path, monkeypatch):
+    calls = []
+
+    def ask(images, questions, **options):
+        calls.append(images)
+        return [dict(answer=len(calls) == 1, reason="different colours")]
+
+    monkeypatch.setattr(board.semantic, "ask", ask)
+    painter = Painter()
+    refs = {"actor": dict(picture="robot.png")}
+    order = dict(refs=[], base=None, prompt="x", check=[], identities=refs)
+    args = (painter, {"a": order}, (32, 32), 1, 3, tmp_path / "k", tmp_path)
+    config = dict(vision_model="local")
+    _, rows = board.storyboard(*args, config)
+    assert not calls and rows[0]["ok"] is None
+    assert read("storyboard.json")[0]["identities"] == refs
+    write("factory.local.json", dict(config, check_identity=True))
+    _, rows = board.storyboard(*args, environment())
+    assert rows[0]["take"] == 1 and rows[0]["ok"]
+    assert rows[0]["answers"][0]["character"] == "actor"
+    assert len(calls) == len(painter.jobs) == 2
+    assert calls[0][0] == "robot.png"
+    board.storyboard(*args, environment())
+    assert len(calls) == 2
+    Image.new("RGB", (32, 32), "blue").save("robot.png")
+    board.storyboard(*args, environment())
+    assert len(calls) == 3
+    write("factory.local.json", dict(check_identity="false"))
+    with pytest.raises(ValueError, match="check_identity"):
+        environment()
+
+
+def test_identity_supplied_frame(doc, tmp_path, monkeypatch):
+    doc["shots"][0].update(wear={"robot": "painted"}, start={"picture": "yard.png"})
+    doc["cast"]["bird"].update(unseen=True, picture="bird.png")
+    Image.new("RGB", (32, 32)).save("bird.png")
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    start = keys["open.start"]
+    assert start["identities"] == keys["open.end"]["identities"]
+    assert list(start["identities"]) == ["robot"]
+    assert start["identities"]["robot"]["picture"].endswith("robot-painted.png")
+    assert "identities" not in keys["set.wide"]
+    monkeypatch.setattr(
+        board.semantic,
+        "ask",
+        lambda *a, **kw: [dict(answer=True, reason="wrong species")],
+    )
+    args = (Painter(), {"a": start}, (32, 32), 1, 3, tmp_path / "k", tmp_path)
+    _, rows = board.storyboard(*args, dict(check_identity=True))
+    assert rows[0]["ok"] is None and rows[0]["unavailable"]
+    _, rows = board.storyboard(*args, dict(check_identity=True, vision_model="local"))
+    assert rows[0]["failed"] == (1, 0) and rows[0]["ok"] is False
+
+
+def test_identity_interrupted_retry(doc, tmp_path, monkeypatch):
+    def ask(images, questions, **kw):
+        if len(images) == 1:
+            return [dict(answer=True, reason="visible")]
+        if "take-1" in str(images[1]):
+            raise ConnectionError("offline")
+        return [dict(answer=True, reason="wrong species")]
+
+    monkeypatch.setattr(board.semantic, "ask", ask)
+    order = dict(
+        refs=[],
+        base=None,
+        prompt="x",
+        check=[{"ask": "?", "is": True}],
+        identities={"actor": dict(picture="robot.png")},
+    )
+    args = (Painter(), {"a": order}, (32, 32), 1, 3, tmp_path / "k", tmp_path)
+    _, rows = board.storyboard(*args, dict(check_identity=True, vision_model="local"))
+    assert rows[0]["take"] == 0 and rows[0]["failed"] == (1, 0)
+    assert "offline" in rows[0]["unavailable"] and rows[0]["ok"] is None
+    assert len(args[0].jobs) == 2
+
+
+def test_identity_calibration(doc, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(DATA / "scripts"))
+    from identity_calibration import calibrate
+
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    write("old/scenario.json", scenario(loaded, shots, frames(keys)))
+    write(
+        "old/storyboard.json", [dict(id="open.start", path=str(tmp_path / "yard.png"))]
+    )
+    Image.new("RGB", (32, 32), "blue").save("bird.png")
+    write(
+        "new/storyboard.json",
+        [
+            dict(
+                id="b.end",
+                path=str(tmp_path / "bird.png"),
+                identities={"bird": dict(picture=str(tmp_path / "bird.png"))},
+            )
+        ],
+    )
+
+    def ask(images, questions, **kw):
+        portrait, frame = map(Path, images)
+        return [dict(answer=portrait.name == "bird.png", reason="test")]
+
+    monkeypatch.setattr(board.semantic, "ask", ask)
+    counts = calibrate(tmp_path, dict(vision_model="local"))
+    assert counts["right"] == counts["swapped"] == 2
+    assert counts["hits"] == counts["false_alarms"] == 1
+    offline = calibrate(tmp_path, {})
+    assert offline["unavailable"] == 4 and offline["hit_rate"] is None
+    # Both characters are now present. A byte-identical copy under another
+    # name must not become a negative control either.
+    both = dict(robot=dict(picture="../robot.png"), bird=dict(picture="../bird.png"))
+    write(
+        "new/storyboard.json", [dict(id="b.end", path="../yard.png", identities=both)]
+    )
+    counts = calibrate(tmp_path, dict(vision_model="local"))
+    assert counts["right"] == 3 and counts["swapped"] == 1
+    both["bird"]["picture"] = "../robot-painted.png"
+    write(
+        "new/storyboard.json", [dict(id="b.end", path="../yard.png", identities=both)]
+    )
+    assert calibrate(tmp_path, dict(vision_model="local"))["swapped"] == 0
 
 
 def test_restore_keeps_untouched_pixels(tmp_path):

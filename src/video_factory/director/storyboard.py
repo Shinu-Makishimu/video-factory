@@ -37,17 +37,33 @@ def fit(source, size, folder, crop=None):
     return target
 
 
-def grade(path, checks, config):
+IDENTITY = (
+    "Image 1 is a portrait. Compare it with the closest matching character in "
+    "image 2, ignoring other characters, background, pose and lighting. "
+    "Is there a clear mismatch in species, clothing, main colours or a distinctive "
+    "part visibly missing? Do not count cropped or hidden details as missing."
+)
+
+
+def grade(path, checks, config, identities=None):
     """Return checked answers, or the reason why nothing could be checked."""
-    if not checks:
+    if not checks and not identities:
         return [], None
-    if "vision_model" not in config:
+    if not config.get("vision_model"):
         return [], "vision_model is not configured"
     options = {"model": config["vision_model"]}
     if "vision_endpoint" in config:
         options["endpoint"] = config["vision_endpoint"]
     try:
-        return semantic.verify([path], checks, **options), None
+        answers = semantic.verify([path], checks, **options) if checks else []
+        for actor, ref in (identities or {}).items():
+            prompt = IDENTITY
+            if ref.get("match"):
+                prompt += " Apply these reference instructions: " + ref["match"]
+            question = {"ask": prompt, "is": False, "weight": "must"}
+            (answer,) = semantic.verify([ref["picture"], path], [question], **options)
+            answers.append(dict(answer, character=actor))
+        return answers, None
     except Exception as exc:
         return [], f"{type(exc).__name__}: {exc}"
 
@@ -59,6 +75,17 @@ def failures(answers):
 
 
 def draw(provider, order, size, seed, takes, folder, config):
+    identities = order.get("identities", {}) if config.get("check_identity") else {}
+    policy = [order["check"], config.get("vision_model")]
+    if identities:
+        policy.extend(
+            [
+                IDENTITY,
+                config.get("vision_endpoint"),
+                identities,
+                [digest(ref["picture"]) for ref in identities.values()],
+            ]
+        )
     work = folder / fingerprint(
         [order["prompt"], [digest(p) for p in order["refs"]], size, seed]
     )
@@ -81,16 +108,16 @@ def draw(provider, order, size, seed, takes, folder, config):
             edited, path = path, dest / f"restored-{RESTORE_VERSION}.png"
             if not path.exists():
                 restore(order["refs"][0], edited, path)
-        key = fingerprint([digest(path), order["check"], config.get("vision_model")])
+        key = fingerprint([digest(path), *policy])
         receipt = dest / f"check-{key[:16]}.json"
         if receipt.exists():
             answers = read(receipt)
         else:
-            answers, unavailable = grade(path, order["check"], config)
+            answers, unavailable = grade(path, order["check"], config, identities)
             if unavailable is None:
                 write(receipt, answers)
         row = dict(path=str(path), take=take, answers=answers, failed=failures(answers))
-        if best is None or row["failed"] < best["failed"]:
+        if best is None or (not unavailable and row["failed"] < best["failed"]):
             best = row
         if unavailable or not any(row["failed"]):
             break
@@ -103,9 +130,12 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
     rows = []
     for name, order in orders.items():
         if "picture" in order or "crop" in order:
+            identities = (
+                order.get("identities") if config.get("check_identity") else None
+            )
             source = order.get("picture") or frames[order["base"]]
             path = fit(source, size, root / "supplied", order.get("crop"))
-            answers, unavailable = grade(path, order["check"], config)
+            answers, unavailable = grade(path, order["check"], config, identities)
             row = dict(
                 path=str(path),
                 take=0,
@@ -125,7 +155,9 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
                 config,
             )
         frames[name] = row["path"]
-        checked = bool(row["answers"])
+        checked = bool(row["answers"]) and not row["unavailable"]
+        if "identities" in order:
+            row["identities"] = order["identities"]
         rows.append(
             dict(
                 row,

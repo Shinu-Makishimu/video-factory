@@ -329,6 +329,11 @@ def orders(doc, shots):
             check=EMPTY,
         )
     for shot in shots:
+        identities = {}
+        for actor in visible(doc, shot["cast"]):
+            _, item = person(doc, shot["shot"], actor)
+            if files := pictures(item):
+                identities[actor] = dict(picture=files[0], match=item.get("match", ""))
         for key in ("start", "end"):
             frame = shot["shot"].get(key)
             if not frame:
@@ -336,7 +341,9 @@ def orders(doc, shots):
             name = f"{shot['id']}.{key}"
             if "picture" in frame:
                 result[name] = dict(
-                    picture=frame["picture"], check=frame.get("check", [])
+                    picture=frame["picture"],
+                    check=frame.get("check", []),
+                    identities=identities,
                 )
                 continue
             default = "set." + shot["setup"]
@@ -364,6 +371,7 @@ def orders(doc, shots):
                     )
                     lines.append(f"{entry}: {item['look']}{source}.")
             result[name] = dict(
+                identities=identities,
                 refs=refs,
                 base=base,
                 prompt="Edit Reference 1. Keep its camera, framing, room or landscape, lighting and "

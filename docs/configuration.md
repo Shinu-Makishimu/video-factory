@@ -16,6 +16,23 @@ Precedence from lowest to highest is [H3 defaults](../configs/h3.json), root `ge
 
 Use `20.041666666666668` seconds for 481 frames. Each continuous H3 request uses a 124 to 481 frame window of the form 5 + 17k. The 737-frame provider request ceiling does not apply to window size. Scenes exceeding 481 frames including any incoming boundary use chained requests with up to 480 retained frames each by default. The next request starts from the last retained frame. Assembly removes that shared frame and matching audio samples, trims padding, then runs scene finishing once. Dialogue quoted in a timed action follows that action. When a line crosses a cut, words are divided in proportion to elapsed action time. Unmatched dialogue is assigned to the first clip. Leave `frame_count` and `window_frames` unset for mixed scene lengths unless you need explicit control. An explicit frame count must equal the retained timeline length. Dimensions must be multiples of 32 within 2048 squared pixels. Experimental `sliding_window` needs a shorter valid window, a starting image and overlap 1 + 17k up to 120. Actual acceptance depends on live validation. Segmented legacy jobs need manual splitting.
 
+## Storyboard identity checks
+
+Set `"check_identity": true` in `factory.local.json` to enable this experimental
+check with the configured `vision_model`. It defaults to off. Each visible cast
+member's first portrait for the selected look is compared with the keyframe.
+A clear mismatch counts as a failed must-check. Generated frames can retry
+within the take budget. Supplied frames are only reported. An unavailable
+check stops retries and leaves the frame ungraded.
+
+With `PYTHONPATH=src`, run `python scripts/identity_calibration.py` to call the
+model independently of the switch. It reads the configured `runs/productions`
+or a directory supplied with `--productions`. Older boards need their sibling
+`scenario.json` to recover portrait assignments. The script counts rejections
+of assigned portraits as potential false alarms and rejections of one unrelated
+portrait per eligible frame as hits. It excludes unavailable comparisons from
+both rates. These labels assume the original frames are correct.
+
 ## Native H3 voice references
 
 Set `characters.<id>.voice_reference` to a WAV or MP3 path relative to the scenario (2 to 15 seconds). Use a clean solo recording. Only supply a voice you have the rights to use.

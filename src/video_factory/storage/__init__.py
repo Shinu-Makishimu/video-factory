@@ -73,6 +73,8 @@ def environment():
             raise ValueError("Expected HTTP(S) MCP endpoint")
     if "vision_endpoint" in config:
         config["vision_endpoint"] = vision_endpoint(config["vision_endpoint"])
+    if not isinstance(config.get("check_identity", False), bool):
+        raise ValueError("Expected a boolean check_identity")
     if "vision_model" in config and (
         not isinstance(config["vision_model"], str)
         or not config["vision_model"].strip()
@@ -103,6 +105,7 @@ def environment():
             "writer_model",
             "vision_model",
             "vision_endpoint",
+            "check_identity",
         }
     )
     if unknown:
