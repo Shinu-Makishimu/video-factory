@@ -48,3 +48,15 @@ def test_silent_and_unseen_takes_ask_for_no_mouth():
     text = compose(unseen, bindings(unseen), {})
     assert "radio says in a natural voice, (S1) <d>" in text
     assert "mouth" not in text
+
+
+def test_no_instruction_follows_the_last_line():
+    data = scene(
+        constraints=["Same set for the whole take"],
+        negative_instructions=["cuts"],
+        props=dict(lamp="off"),
+    )
+    body = compose(data, bindings(data), {}).split("detailed_description:")[1]
+    after = body.split("</d>")[-1].split("overall_soundscape")[0]
+    assert after.strip() == "Then <Subject 1> falls silent."
+    assert "At the end the lamp is off." in body

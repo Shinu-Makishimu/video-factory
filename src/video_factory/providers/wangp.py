@@ -13,7 +13,7 @@ from video_factory.storage import digest, read, write
 
 from . import UncertainJob
 from .h3 import AUDIO_GUIDES, PROFILE, check_resolved, preflight, validate_timing
-from .server import ensure_server
+from .server import ensure_server, session
 
 
 async def rpc(endpoint, name=None, **arguments):
@@ -85,6 +85,13 @@ class WanGP:
         copy_once(path, dest)
         return "@outputs/" + dest.relative_to(root).as_posix()
 
+    def lost(self, record):
+        """A job dies with its server. Ours could only start on a port that was free."""
+        if record["status"] != "submitted" or not record.get("server"):
+            return False
+        ensure_server(self.config, rpc)
+        return session(self.config["endpoint"]) not in (None, record["server"])
+
     def submit(self, kind, settings, folder, mode):
         root = self.config["outputs"]
         log = folder / (kind + ".json")
@@ -92,6 +99,8 @@ class WanGP:
         if log.exists() and refused(record := read(log)):
             # The provider finished this job without output, so a new one is safe.
             log.replace(log.with_name(f"{kind}-failed-{uuid.uuid4().hex[:10]}.json"))
+        if log.exists() and self.lost(record := read(log)):
+            log.replace(log.with_name(f"{kind}-lost-{uuid.uuid4().hex[:10]}.json"))
         if log.exists():
             if record["status"] == "submitted":
                 raise UncertainJob(
@@ -146,6 +155,8 @@ class WanGP:
                 request_id="factory-" + uuid.uuid4().hex,
                 settings=settings,
             )
+            if name := session(self.config.get("endpoint")):
+                record["server"] = name
             write(log, record)
             try:
                 reply = self.call(

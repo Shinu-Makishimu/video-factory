@@ -85,9 +85,26 @@ def compose(scene, ordered, voices):
         )
     if scene.get("lighting"):
         body.append(sentence("Light: " + scene["lighting"]))
+    body.extend(sentence(c) for c in scene.get("constraints", []))
+    if avoid := scene.get("negative_instructions"):
+        body.append(sentence("The take is free of " + ", ".join(avoid)))
+    lines = [a["_speech"]["speaker"] for a in scene["actions"] if a.get("_speech")]
+    if any(name in subjects for name in lines):
+        # A mouth demanded of a robot or a tin can would be drawn onto it.
+        body.append(
+            "Speech is performed in sync, with natural lip movement only if the "
+            "design has a mouth."
+        )
+    if lines:
+        body.append("Only the quoted words are spoken, each line once.")
+    elif scene.get("speech_direction"):
+        body.append("Nobody speaks.")
     states = dict(scene.get("props", {}))
+    for action in scene["actions"]:
+        for key, change in action.get("transitions", {}).items():
+            states[key] = change["to"]
+    body.extend(sentence(f"At the end the {k} is {v}") for k, v in states.items())
     elapsed = 0
-    spoken = []
     several = len(scene["actions"]) > 1
     for action in scene["actions"]:
         end = elapsed + action["duration_seconds"]
@@ -100,7 +117,6 @@ def compose(scene, ordered, voices):
             body.append(sentence("Camera: " + action["camera"]))
         if line := action.get("_speech"):
             name = line["speaker"]
-            spoken.append(name)
             if name not in speakers:
                 speakers.append(name)
             number = speakers.index(name) + 1
@@ -113,28 +129,12 @@ def compose(scene, ordered, voices):
                 f"{subjects.get(name, name)} says in a {line.get('emotion', 'natural')} "
                 f"voice{voice}, (S{number}) <d>[{line['language']}] {line['text']}</d>"
             )
-        for key, change in action.get("transitions", {}).items():
-            states[key] = change["to"]
         elapsed = end
-    body.extend(sentence(f"At the end the {k} is {v}") for k, v in states.items())
-    if any(name in subjects for name in spoken):
-        # A mouth demanded of a robot or a tin can would be drawn onto it.
-        body.append(
-            "The speaker performs the line in sync, with natural lip movement only "
-            "if the design has a mouth."
-        )
-    if spoken:
-        body.append(
-            "Every line is complete and no other words are spoken. Whoever does not "
-            "speak stays silent."
-        )
-    elif scene.get("speech_direction"):
-        body.append("Nobody speaks.")
-    body.extend(sentence(c) for c in scene.get("constraints", []))
-    if avoid := scene.get("negative_instructions"):
-        body.append(sentence("The take is free of " + ", ".join(avoid)))
+    # Whatever follows the last line may be read aloud: keep it short and visual.
+    if line:
+        body.append(f"Then {subjects.get(name, name)} falls silent.")
     voiced = ""
-    if spoken:
+    if lines:
         voiced = ", and the synchronized spoken lines"
     elif scene.get("speech_direction"):
         voiced = ", no voices"
