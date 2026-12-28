@@ -8,10 +8,11 @@ from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
 
 from .overlays import validate
+from .props import shot_checks
 
 FPS = 24
 GROUPS = ("cast", "places", "props", "setups")
-FILES = ("picture", "voice_sample", "file", "font")
+FILES = ("picture", "clothing", "voice_sample", "file", "font")
 SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
@@ -79,13 +80,25 @@ def portraits(doc, shots):
             look = shot["shot"].get("wear", {}).get(name)
             if look and not {"picture", "match"} & entry["looks"][look].keys():
                 drawn = "picture" not in entry
+                clothing = entry["looks"][look].get("clothing")
+                dressed = (
+                    "Dress the character in exactly the clothing from Reference 2: copy "
+                    "its cut, colours, pattern and details. Take nothing else from "
+                    "Reference 2, neither a face, hair, pose, text nor background. "
+                    if clothing
+                    else ""
+                )
                 result.setdefault(
                     f"{name}.{look}",
                     dict(
-                        refs=[] if drawn else pictures(entry)[:1],
+                        refs=[
+                            *([] if drawn else pictures(entry)[:1]),
+                            *([clothing] if clothing else []),
+                        ],
                         base=name if drawn else None,
                         prompt="The same character as in Reference 1, same face and "
-                        f"build. New look: {person(doc, shot['shot'], name)[1]['look']}. {tail}",
+                        f"build. {dressed}New look: "
+                        f"{person(doc, shot['shot'], name)[1]['look']}. {tail}",
                         check=alone,
                         whole=True,
                     ),
@@ -276,10 +289,7 @@ def review(doc):
             )
         if changes > 1 and "end" not in shot:
             notes.append(where + "several prop changes without an end picture")
-        checks = [*(shot.get("end") or {}).get("check", []), *shot.get("check", [])]
-        if not checks:
-            notes.append(where + "nothing to check, mistakes will pass")
-        for item in checks:
+        for item in shot.get("check", []):
             if not isinstance(item.get("at"), (str, type(None))) and (
                 item["at"] >= frames / FPS
             ):
@@ -297,6 +307,7 @@ def review(doc):
             frames=frames,
             cast=cast,
             before=before,
+            after={k: states[k] for k in before},
         )
         seen[name] = [k for k in ("start", "end") if shot.get(k)]
         shots.append(item)
@@ -304,6 +315,11 @@ def review(doc):
         problems.append("the film exceeds 600 seconds")
     if problems:
         raise ValueError("; ".join(problems))
+    continued = {s["continued"] for s in shots if s["continued"]}
+    for shot in shots:
+        shot["checks"] = shot_checks(doc, shot, shot["id"] in continued, notes)
+        if not shot["checks"]:
+            notes.append(f"shot {shot['id']}: nothing to check, mistakes will pass")
     return shots, notes
 
 
@@ -510,6 +526,7 @@ def scenario(doc, shots, keyframes, recordings=None):
                 )
         sound = ". ".join(filter(None, [doc.get("sound"), source.get("sound")]))
         moving = any(beat.get("camera") for beat in shot["beats"])
+        changed = {k for beat in shot["beats"] for k in beat["transitions"]}
         keep = [
             "Same set and same clothing for the whole take"
             if moving
@@ -520,6 +537,11 @@ def scenario(doc, shots, keyframes, recordings=None):
             *(f"{k}: {doc['props'][k]['look']}" for k in source.get("props", [])),
             *source.get("keep", []),
         ]
+        if changed:
+            keep[0] += ", except for the scripted prop changes"
+        if shot is not shots[-1]:
+            # Naming an idle prop here tempts the model to use it. The check decides.
+            keep.append("Perform only the listed actions")
         if not visible(doc, shot["cast"]):
             keep.append(
                 "Nobody enters the picture and no hand reaches in, "
@@ -580,12 +602,8 @@ def scenario(doc, shots, keyframes, recordings=None):
             scene["dialogue"] = dialogue
         if "seed" in source:
             scene["generation"] = {"seed": source["seed"]}
-        checks = [
-            *(dict(c, at="end") for c in source.get("end", {}).get("check", [])),
-            *source.get("check", []),
-        ]
-        if checks:
-            scene["checks"] = checks
+        if shot["checks"]:
+            scene["checks"] = shot["checks"]
         if caption := source.get("caption"):
             start = caption.get("from", 0)
             limit = shot["frames"] / FPS
