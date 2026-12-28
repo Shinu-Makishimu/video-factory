@@ -72,6 +72,22 @@ def test_plan(job):
         plan("job.json")
 
 
+def test_speech_plan(job):
+    write("job.json", job)
+    old = plan("job.json")["units"][0]
+    scene = job["scenes"][0]
+    scene["speech_check"] = "script"
+    write("job.json", job)
+    new = plan("job.json")["units"][0]
+    assert new["speech_check"] == "script" and new["dialogue"] == []
+    assert "speech_check" not in old and old["request"] == new["request"]
+    for value in (True, "other", {"python": "worker"}):
+        scene["speech_check"] = value
+        write("job.json", job)
+        with pytest.raises(ValueError):
+            plan("job.json")
+
+
 @pytest.mark.parametrize(
     "endpoint",
     [
@@ -232,19 +248,48 @@ def test_dependent_uses_best(job, monkeypatch):
 
 
 @pytest.mark.parametrize("policy", [None, "strict"])
-def test_unavailable(job, policy):
-    job["scenes"][0]["checks"] = [QUESTION]
+@pytest.mark.parametrize("kind", ["speech", "semantic"])
+def test_unavailable(job, policy, kind):
+    if kind == "speech":
+        job["scenes"][0]["speech_check"] = "script"
+    else:
+        job["scenes"][0]["checks"] = [QUESTION]
     write("job.json", job)
     write("factory.local.json", dict(runs="work"))
     fake = Fake()
     state = generation.execute("job.json", provider=fake, continuity_policy=policy)
     assert fake.seeds == [7]
     assert (
-        state["semantic"]["unavailable"]
-        and state["warnings"][-1]["unavailable"]["semantic"]
+        state[kind]["unavailable"]
+        and state["warnings"][-1]["unavailable"][kind]
+        and "passed" not in state[kind]
     )
     if policy:
         assert not state["attempts"][0]["eligible"]
+
+
+@pytest.mark.parametrize("policy", [None, "report", "strict"])
+def test_speech_alone(job, policy, monkeypatch):
+    job["scenes"][0]["speech_check"] = "script"
+    write("job.json", job)
+    fake = Fake()
+
+    def inspect(master, *args):
+        failed = len(fake.seeds) == 1
+        return dict(
+            master=master, failed_must=int(failed), failed_prefer=0, unavailable=None
+        )
+
+    monkeypatch.setattr(generation.speech, "inspect", inspect)
+    state = generation.execute("job.json", provider=fake, continuity_policy=policy)
+    assert state["speech"]["master"] == state["master"]
+    if policy == "strict":
+        assert fake.seeds == [7, 104736]
+        assert state["attempts"][0]["report"]["blocked"]
+        assert state["attempts"][1]["eligible"]
+    else:
+        assert fake.seeds == [7]
+        assert state["warnings"][-1]["speech"]["failed_must"] == 1
 
 
 def test_rank_and_tail(job, tmp_path, monkeypatch):

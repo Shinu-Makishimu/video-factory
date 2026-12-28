@@ -124,9 +124,8 @@ def listen(spec, device):
         audio, vad, min_speech_duration_ms=160, speech_pad_ms=30
     )
     windows = listening_windows(spec["slots"], regions)
-    model = recognizer(Path(spec["model"]), device)
-    if not model.is_multilingual:
-        raise ValueError("Hybrid requires multilingual Whisper")
+    gate = spec.get("gate", False)
+    model = None
 
     def decode(code, features):
         return model.decode(
@@ -157,18 +156,36 @@ def listen(spec, device):
             expected_language=TO_LANGUAGE_CODE.get(wanted, wanted),
         )
         results.append(result)
-        if not spans and not slot.get("text"):
+        if not spans and (gate or not slot.get("text")):
             continue
+        if model is None:
+            model = recognizer(Path(spec["model"]), device)
+            if not model.is_multilingual:
+                raise ValueError("Requires multilingual Whisper")
         mel = whisper.log_mel_spectrogram(
             whisper.pad_or_trim(audio[a:b]), model.dims.n_mels
         ).to(device)
         if device.type == "cuda":
             mel = mel.half()
+        expected = result["expected_language"]
+        if gate:
+            # Reuse the encoder output for language detection and decoding.
+            features = model.encoder(mel.unsqueeze(0))[0]
+            lang = expected
+            if not lang:
+                _, probs = model.detect_language(features)
+                lang = max(probs, key=probs.get)
+            decoded = decode(lang, features)
+            result.update(
+                heard=decoded.text,
+                language=lang,
+                no_speech=round(decoded.no_speech_prob, 4),
+                logprob=round(decoded.avg_logprob, 4),
+            )
+            continue
         _, probs = model.detect_language(mel)
         lang = max(probs, key=probs.get)
-
         decoded = decode(lang, mel)
-        expected = result["expected_language"]
         if slot.get("text") and expected in probs and expected != lang:
             result["script_language_heard"] = decode(expected, mel).text
         # Never infer a word boundary from a gap alone. Listen again to the
@@ -210,6 +227,8 @@ def listen(spec, device):
         z = decode(language, features)
         return dict(heard=z.text, no_speech=z.no_speech_prob, logprob=z.avg_logprob)
 
+    if gate:
+        return results
     align_scenes(spec["slots"], results, regions, spec.get("variants", {}), recognize)
     return results
 
@@ -301,7 +320,7 @@ if __name__ == "__main__":
     torch.set_num_threads(4)
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))
     target = torch.device(
-        job.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+        job.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
     )
     with torch.inference_mode():
         if "ranges" in job:

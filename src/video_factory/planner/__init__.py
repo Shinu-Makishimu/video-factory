@@ -253,6 +253,7 @@ def plan(path):
             raise ValueError(f"Duplicate ID or missing predecessor for {name}")
         ids.add(name)
         try:
+            speech = scene.pop("speech_check", None)
             checks = scene.pop("checks", [])
             for question in checks:
                 if isinstance(question["is"], float):
@@ -282,6 +283,13 @@ def plan(path):
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
             item = unit(doc, scene, path, assets, files)
+            if speech:
+                item["speech_check"] = speech
+                item["dialogue"] = scene.get("dialogue", [])
+                item["actions"] = [
+                    dict(id=a["id"], duration_seconds=a["duration_seconds"])
+                    for a in scene["actions"]
+                ]
             if checks:
                 item["checks"] = checks
             if expected:

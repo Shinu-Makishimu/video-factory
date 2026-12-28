@@ -456,7 +456,8 @@ def scenario(doc, shots, keyframes, recordings=None):
             camera=setup["camera"],
             props=shot["before"],
             actions=actions,
-            speech_direction=True,
+            speech_direction=not source.get("allow_unscripted", False),
+            speech_check="allow_extra" if source.get("allow_unscripted") else "script",
             constraints=keep,
             negative_instructions=[*AVOID, *doc.get("avoid", [])],
         )

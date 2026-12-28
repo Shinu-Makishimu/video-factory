@@ -228,6 +228,8 @@ def worker(folder, name, cfg, source, output, **kwargs):
         job["device"] = cfg["device"]
     write(path, job)
     env = dict(os.environ, PYTHONUTF8="1", HF_HUB_OFFLINE="1")
+    if cfg.get("device") == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = "-1"
     if cfg.get("packages"):
         env["PYTHONPATH"] = cfg["packages"] + os.pathsep + env.get("PYTHONPATH", "")
     log_path = folder / (name + ".log")

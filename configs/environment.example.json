@@ -6,5 +6,7 @@
   "wan": "../WanGP",
   "installed": [],
   "overrides": "memory_profile=1",
-  "vision_model": "qwen3.5:9b"
+  "vision_model": "qwen3.5:9b",
+  "python": "../WanGP/env_venv/Scripts/python.exe",
+  "speech_model": "../WanGP/ckpts/whisper-large-v3/model.safetensors"
 }

@@ -18,7 +18,7 @@ from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
-from video_factory.qa import continuity, semantic
+from video_factory.qa import continuity, semantic, speech
 from video_factory.storage import digest, environment, read, write
 
 
@@ -250,12 +250,27 @@ def render_unit(
     return src, dict(id=unit["id"], master=finish.get("source"), **result)
 
 
+def needs_checks(unit):
+    return unit.get("checks") or unit.get("speech_check")
+
+
 def check_scene(src, unit, entry, cache):
-    report = semantic.inspect(src, unit["checks"], environment(), cache)
-    entry["semantic"] = report
-    if report["unavailable"]:
-        entry.setdefault("unavailable", {})["semantic"] = report["unavailable"]
-    return report
+    config = environment()
+    reports = {}
+    if unit.get("checks"):
+        reports["semantic"] = semantic.inspect(src, unit["checks"], config, cache)
+    if unit.get("speech_check"):
+        reports["speech"] = speech.inspect(entry["master"], unit, config, cache)
+    entry.update(reports)
+    missing = {k: r["unavailable"] for k, r in reports.items() if r["unavailable"]}
+    if missing:
+        entry.setdefault("unavailable", {}).update(missing)
+    return dict(
+        failed_must=sum(r["failed_must"] for r in reports.values()),
+        failed_prefer=sum(r["failed_prefer"] for r in reports.values()),
+        unavailable=missing,
+        reports=reports,
+    )
 
 
 def guarded(snapshot, unit, render, prior, state, log, cache=None):
@@ -264,7 +279,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
     receipt = log.parent / "attempts" / f"{snapshot['units'].index(unit)}.json"
     original = None
     best = None
-    if unit.get("checks") and cache is None:
+    if needs_checks(unit) and cache is None:
         cache = postprocessing.Cache(log.parent / "stages")
     for attempt in range(policy["limit"] + 1):
         current = continuity.alternative(unit, attempt) if attempt else unit
@@ -300,7 +315,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
         technical = (
             continuity.eligible(original, entry) if attempt else not report["blocked"]
         )
-        review = check_scene(src, unit, entry, cache) if unit.get("checks") else None
+        review = check_scene(src, unit, entry, cache) if needs_checks(unit) else None
         if review and review["failed_must"]:
             report["blocked"] = True
         accepted = (
@@ -321,7 +336,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 visual=entry.get("visual_qa"),
                 report=report,
                 eligible=accepted,
-                **({"semantic": review} if review else {}),
+                **(review["reports"] if review else {}),
             )
         )
         write(receipt, attempts)
@@ -330,9 +345,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             selected = src, entry, tail
         if review and review["unavailable"]:
             if attempt:
-                selected[1].setdefault("unavailable", {})["semantic"] = review[
-                    "unavailable"
-                ]
+                selected[1].setdefault("unavailable", {}).update(review["unavailable"])
             break
         if accepted:
             selected = src, entry, tail
@@ -370,7 +383,7 @@ def episode(snapshot, folder, provider, state, log):
             )
         else:
             src, entry = render(unit, 0)
-            if unit.get("checks"):
+            if needs_checks(unit):
                 check_scene(src, unit, entry, shared)
         outputs.append(src)
         state["scenes"].append(entry)
@@ -491,7 +504,7 @@ def execute(
 
                 checks_cache = (
                     postprocessing.Cache(root / "scene-cache" / "stages")
-                    if unit.get("checks")
+                    if needs_checks(unit)
                     else None
                 )
                 if policy:
@@ -500,7 +513,7 @@ def execute(
                     )
                 else:
                     src, result = single(unit, 0)
-                    if unit.get("checks"):
+                    if needs_checks(unit):
                         check_scene(src, unit, result, checks_cache)
             if any(digest(p) != h for p, h in snapshot["files"].items()):
                 raise ValueError("Input checksum changed during render")
@@ -514,11 +527,12 @@ def execute(
             for entry in state.get("scenes", [result]):
                 warnings.extend(entry.get("alignment", []))
                 warnings.extend(entry.get("findings", []))
-                checks = entry.get("semantic")
-                if checks and (checks["failed_must"] or checks["failed_prefer"]):
-                    warnings.append(
-                        dict(scene=entry.get("id", unit["id"]), semantic=checks)
-                    )
+                for key in ("semantic", "speech"):
+                    checks = entry.get(key)
+                    if checks and (checks["failed_must"] or checks["failed_prefer"]):
+                        warnings.append(
+                            {"scene": entry.get("id", unit["id"]), key: checks}
+                        )
                 if entry.get("unavailable"):
                     warnings.append(
                         dict(

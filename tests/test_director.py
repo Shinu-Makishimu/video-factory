@@ -112,9 +112,12 @@ def test_scenario_plans_offline(doc):
     assert keys["open.start"]["base"] == "set.wide"
     assert keys["open.end"]["base"] == "open.start"
     v4 = scenario(loaded, shots, frames(keys))
+    assert all(s["speech_check"] == "script" for s in v4["scenes"])
     check(v4)
     write("job.json", v4)
     first, second, third = plan("job.json")["units"]
+    assert first["dialogue"] == v4["scenes"][0]["dialogue"]
+    assert third["speech_check"] == "script"
     settings = first["request"]["settings"]
     assert settings["image_prompt_type"] == "SE"
     assert settings["image_end"].endswith("open.end.png")
@@ -129,6 +132,14 @@ def test_scenario_plans_offline(doc):
         == (third["request"]["settings"]["video_length"])
     )
     assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
+
+
+def test_unscripted_voices(doc):
+    doc["shots"][0]["allow_unscripted"] = True
+    loaded, shots, _ = compiled(doc)
+    scene = scenario(loaded, shots, frames(orders(loaded, shots)))["scenes"][0]
+    assert scene["speech_check"] == "allow_extra"
+    assert scene["dialogue"] and not scene["speech_direction"]
 
 
 def test_state_carries_between_shots(doc):

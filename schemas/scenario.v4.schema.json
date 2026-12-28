@@ -204,6 +204,7 @@
       "items": {
         "type": "object",
         "dependentSchemas": {
+          "speech_check": { "$ref": "#/properties/scenes/items/dependentSchemas/checks" },
           "checks": {
             "required": ["actions", "starting_frame"],
             "properties": {
@@ -494,6 +495,7 @@
               "$ref": "#/$defs/text"
             }
           },
+          "speech_check": { "enum": ["script", "allow_extra"] },
           "speech_direction": {
             "type": "boolean",
             "description": "Include explicit timed speaker, language and silence instructions in each H3 clip."
