@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from .speech_chain import align, removals, said
+    from .speech_chain import align, ranked, removals, said
 else:
-    from speech_chain import align, removals, said
+    from speech_chain import align, ranked, removals, said
 
 
 def samples(path, rate, channels):
@@ -291,19 +291,38 @@ def isolate(spec, device):
     script = said(spec["script"])
     wanted = spec["language"].strip().lower()
     language = TO_LANGUAGE_CODE.get(wanted, wanted)
-    model = None
-    for remove in removals(spans, len(script)):
-        model = model or recognizer(Path(spec["model"]), device)
+    choices = removals(spans, len(script))
+    if not choices:
+        return dict(spans=spans, remove=[], heard="")
+    model = recognizer(Path(spec["model"]), device)
+
+    places = model.encoder.positional_embedding
+
+    def read(cut, seconds=30):
+        cut = whisper.pad_or_trim(cut, seconds * 16000)
+        mel = whisper.log_mel_spectrogram(cut, model.dims.n_mels)
+        options = whisper.DecodingOptions(
+            language=language, without_timestamps=True, fp16=False, sample_len=160
+        )
+        try:
+            # The encoder costs as much as its window, however short the speech is.
+            model.encoder.positional_embedding = places[: seconds * 50]
+            return model.decode(mel.to(device), options).text
+        finally:
+            model.encoder.positional_embedding = places
+
+    if len(choices) > len(spans):
+        # A full reading takes many seconds on a CPU, and there may be dozens of choices.
+        alone = []
+        for start, end in spans:
+            part = audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)]
+            alone.append(said(read(part, min(30, int(end - start) + 4))))
+        choices = ranked(choices, spans, alone, script)
+    for remove in choices:
         cut = audio.clone()
         for start, end in remove:
             cut[round(start * 16000) : round(end * 16000)] = 0
-        mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(cut), model.dims.n_mels)
-        heard = model.decode(
-            mel.to(device),
-            whisper.DecodingOptions(
-                language=language, without_timestamps=True, fp16=False, sample_len=160
-            ),
-        ).text
+        heard = read(cut)
         if said(heard) == script:
             return dict(spans=spans, remove=remove, heard=heard)
     return dict(spans=spans, remove=[], heard="")

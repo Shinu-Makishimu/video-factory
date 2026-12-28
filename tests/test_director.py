@@ -179,6 +179,13 @@ def test_a_moving_camera_and_a_new_light(doc):
     assert not any("same camera" in c for c in moving["constraints"])
 
 
+def test_a_short_take_with_a_short_line_is_noted(doc):
+    doc["shots"][0]["beats"][0]["seconds"] = 4
+    assert any("invented words" in n for n in compiled(doc)[2])
+    doc["shots"][0]["beats"][0]["seconds"] = 9
+    assert not any("invented words" in n for n in compiled(doc)[2])
+
+
 def test_previous_scene_has_to_come_earlier(doc):
     loaded, shots, _ = compiled(doc)
     v4 = scenario(loaded, shots, frames(orders(loaded, shots)))

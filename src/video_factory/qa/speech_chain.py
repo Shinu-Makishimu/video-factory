@@ -113,6 +113,35 @@ def removals(spans, count):
     ]
 
 
+def once(heard):
+    """Undo the loop a recognizer falls into on a short fragment."""
+    for size in range(1, len(heard) // 2 + 1):
+        if all(w == heard[i % size] for i, w in enumerate(heard)):
+            return heard[:size]
+    return heard
+
+
+def ranked(choices, spans, heard, script, limit=4):
+    """Put the removals first whose remaining parts, heard one by one, read as the script."""
+
+    def distance(remove):
+        kept = [
+            w for s, part in zip(spans, heard) if s not in remove for w in once(part)
+        ]
+        row = list(range(len(script) + 1))
+        for i, a in enumerate(kept, 1):
+            last, row[0] = row[0], i
+            for j, b in enumerate(script, 1):
+                last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (a != b))
+        return row[-1]
+
+    scored = sorted(
+        ((distance(c), i) for i, c in enumerate(choices)),
+    )
+    # A short part is often misheard on its own, so only hopeless ones are left out.
+    return [choices[i] for d, i in scored if d <= max(3, len(script) / 2)][:limit]
+
+
 def align(lines, spans, language, variants, recognize):
     """Require a full transcript and a unique partition into complete lines.
 

@@ -14,6 +14,9 @@ SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
 LONGEST = 15
+# Of 81 filmed takes with lines, 21 of 24 under 7 s had invented words, 22 of 57 longer ones.
+CHATTY = 7
+PACE = 2.6
 AVOID = ["on-screen text", "extra limbs", "duplicate characters", "cuts", "morphing"]
 # Whoever is drawn into a set shapes every character placed there later.
 EMPTY = [{"ask": "How many people or characters are in the picture?", "is": 0}]
@@ -258,6 +261,12 @@ def review(doc):
         beats[-1]["frames"] += frames - total
         if frames / FPS > LONGEST:
             notes.append(where + f"{frames / FPS:.1f} s, takes over 15 s drift more")
+        spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say")) / PACE
+        if spoken and frames / FPS < CHATTY and spoken < frames / FPS / 2:
+            notes.append(
+                where + "a short line in a short take, the model likes to fill the "
+                "silence with invented words. Join it with a neighbour"
+            )
         if changes > 1 and "end" not in shot:
             notes.append(where + "several prop changes without an end picture")
         checks = [*(shot.get("end") or {}).get("check", []), *shot.get("check", [])]

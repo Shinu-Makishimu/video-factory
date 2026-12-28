@@ -281,25 +281,24 @@ def check_scene(src, unit, entry, cache):
     )
 
 
-def rescue(unit, render, takes, prior, fps, cache):
-    """Cut surplus words from the first take that has no other fault."""
-    for current, attempt, master in takes:
-        try:
-            found = speech.clean(master, unit, environment(), cache)
-            if not found:
-                continue
-            path, removed = found
-            src, entry = render(current, attempt, master=path)
-            report, tail = continuity.assess(current, entry, src, prior, fps)
-            entry["continuity"] = report
-            review = check_scene(src, unit, entry, cache)
-        except Exception as exc:
-            logging.warning("Speech of %s was not cleaned: %s", unit["id"], exc)
-            continue
-        if not (report["blocked"] or review["failed_must"] or review["unavailable"]):
-            entry["speech"]["removed"] = removed
-            return src, entry, tail, attempt, review, current
-    return None
+def rescue(unit, render, current, attempt, take, prior, fps, cache):
+    """Cut surplus words from a take that has no other fault."""
+    try:
+        found = speech.clean(take["master"], unit, environment(), cache)
+        if not found:
+            return None
+        path, removed = found
+        src, entry = render(current, attempt, master=path)
+        report, tail = continuity.assess(current, entry, src, prior, fps)
+        entry["continuity"] = report
+        review = check_scene(src, unit, entry, cache)
+    except Exception as exc:
+        logging.warning("Speech of %s was not cleaned: %s", unit["id"], exc)
+        return None
+    if report["blocked"] or review["failed_must"] or review["unavailable"]:
+        return None
+    entry["speech"]["removed"] = removed
+    return src, entry, tail, review
 
 
 def guarded(snapshot, unit, render, prior, state, log, cache=None):
@@ -308,7 +307,6 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
     receipt = log.parent / "attempts" / f"{snapshot['units'].index(unit)}.json"
     original = None
     best = None
-    babbling = []
     if needs_checks(unit) and cache is None:
         cache = postprocessing.Cache(log.parent / "stages")
     for attempt in range(policy["limit"] + 1):
@@ -348,7 +346,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             else not report["blocked"]
         )
         review = check_scene(src, unit, entry, cache) if needs_checks(unit) else None
-        if (
+        babbles = (
             technical
             and not report["blocked"]
             and review
@@ -357,8 +355,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             and review["failed_must"]
             and review["failed_must"]
             == review["reports"].get("speech", {}).get("failed_must")
-        ):
-            babbling.append((current, attempt, entry["master"]))
+        )
         if review and review["failed_must"]:
             report["blocked"] = True
         accepted = (
@@ -400,26 +397,28 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 selected = src, entry, tail
         if not unit["request"]:
             break
-    if babbling and not any(a["eligible"] for a in attempts):
-        saved = rescue(unit, render, babbling, prior, snapshot.get("fps"), cache)
+        # Cutting the surplus words is much cheaper than another take.
+        saved = babbles and rescue(
+            unit, render, current, attempt, entry, prior, snapshot.get("fps"), cache
+        )
         if saved:
-            *selected, attempt, review, current = saved
-            src, entry, tail = selected
+            *selected, review = saved
             attempts.append(
                 dict(
                     attempt=attempt,
                     cleaned=True,
                     seed=current["request"]["settings"]["seed"],
-                    master=entry.get("master"),
-                    path=str(src),
-                    qa=entry["qa"],
-                    visual=entry.get("visual_qa"),
-                    report=entry["continuity"],
+                    master=selected[1].get("master"),
+                    path=str(selected[0]),
+                    qa=selected[1]["qa"],
+                    visual=selected[1].get("visual_qa"),
+                    report=selected[1]["continuity"],
                     eligible=True,
                     **review["reports"],
                 )
             )
             write(receipt, attempts)
+            break
     src, entry, tail = selected
     entry["attempts"] = attempts
     return src, entry, tail

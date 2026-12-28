@@ -8,7 +8,7 @@ import pytest
 from video_factory import generation
 from video_factory.postprocessing import Cache
 from video_factory.qa import continuity, hybrid, semantic, speech, speech_worker
-from video_factory.qa.speech_chain import reactions, removals
+from video_factory.qa.speech_chain import ranked, reactions, removals
 from video_factory.storage import environment, read, write
 
 
@@ -231,7 +231,7 @@ def test_removed_speech_becomes_room_tone():
 
 
 @pytest.mark.parametrize("found", [True, False])
-def test_a_babbling_take_is_cleaned_after_the_last_retry(
+def test_a_babbling_take_is_cleaned_before_a_retry(
     tmp_path, configured, monkeypatch, found
 ):
     shot = dict(unit("round"), request=dict(settings=dict(seed=1)))
@@ -257,8 +257,18 @@ def test_a_babbling_take_is_cleaned_after_the_last_retry(
     )
     assert src == ("clean" if found else "0")
     assert entry["continuity"]["blocked"] is not found
-    assert len(entry["attempts"]) == 2 + found
+    assert len(entry["attempts"]) == 2
     assert clean.call_count == (1 if found else 2)
     if found:
         assert entry["attempts"][-1]["cleaned"]
         assert entry["speech"]["removed"] == [[1, 2]]
+
+
+def test_likely_cuts_are_heard_first():
+    spans = [[i, i + 0.7] for i in range(6)]
+    heard = [["come"] * 40, ["blah", "bla"], ["here"], ["now"], ["zzz"], ["please"]]
+    script = ["come", "here", "now", "please"]
+    choices = [[spans[0]], [spans[1]], [spans[1], spans[4]], [spans[2], spans[3]]]
+    assert ranked(choices, spans, heard, script)[0] == [spans[1], spans[4]]
+    assert ranked(choices, spans, heard, script, 1) == [[spans[1], spans[4]]]
+    assert ranked(choices, spans, [list("abcdefghi")] * 6, script) == []
