@@ -334,6 +334,7 @@ def eligible(original, candidate, spoken=False):
     """Whether a retake is no worse than the original in every measured way.
 
     When speech is checked, a pause is no defect: a take that babbles has none.
+    People may stand still for a moment, and that is better than a blocked take.
     """
     if (
         candidate["continuity"]["blocked"]
@@ -343,9 +344,19 @@ def eligible(original, candidate, spoken=False):
     ):
         return False
     before, after = [read(x["qa"]) for x in (original, candidate)]
+
+    def harmless(flag):
+        # Some flags are a bare name without times.
+        if flag[0] == "silence":
+            return spoken
+        return (
+            flag[0] == "freeze"
+            and flag[2] - flag[1] <= 1
+            and original["continuity"]["blocked"]
+        )
+
     if any(before[k] != after[k] for k in ("frames", "fps", "size")) or any(
-        f not in before["flags"] and not (spoken and f[0] == "silence")
-        for f in after["flags"]
+        f not in before["flags"] and not harmless(f) for f in after["flags"]
     ):
         return False
     if any(

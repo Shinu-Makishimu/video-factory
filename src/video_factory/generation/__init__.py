@@ -461,6 +461,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 visual=entry.get("visual_qa"),
                 report=report,
                 eligible=accepted,
+                technical=technical,
                 **reports,
             )
         )

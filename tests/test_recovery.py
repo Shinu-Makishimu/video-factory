@@ -219,3 +219,17 @@ def test_image_paths_outside_ascii(tmp_path):
     assert read_image(folder / "empty.png") is None
     assert read_image(folder / "bad.png") is None
     assert not write_image(folder / "missing" / "a.png", image)
+
+
+def test_standing_still_beats_a_blocked_take(tmp_path):
+    def entry(name, flags, blocked=False):
+        path = tmp_path / name
+        write(path, dict(frames=96, fps=24, size=[64, 36], flags=flags))
+        return dict(qa=str(path), continuity=dict(blocked=blocked, incidents=[]))
+
+    jumped = entry("a.json", [], blocked=True)
+    still = entry("b.json", [["freeze", 3.5, 4.0]])
+    assert continuity.eligible(jumped, still)
+    assert not continuity.eligible(entry("c.json", []), still)
+    assert not continuity.eligible(jumped, entry("d.json", [["freeze", 1.0, 4.0]]))
+    assert not continuity.eligible(jumped, entry("e.json", [["av_sync"]]))
