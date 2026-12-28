@@ -198,6 +198,7 @@ def render_unit(
                     unit["id"],
                     unit["dialogue"],
                     unit["actions"],
+                    sound.resolution(request["settings"]["resolution"]),
                 ]
             )
             drafts = folder.parent / "scene-cache" / key / "drafts"

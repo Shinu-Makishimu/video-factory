@@ -2,7 +2,6 @@
 
 import time
 import wave
-from math import gcd
 from pathlib import Path
 
 import numpy as np
@@ -16,17 +15,10 @@ RATE = 48000
 
 
 def resolution(size):
+    # The provider rounds each side to 32 pixels: ask for what it will return.
     width, height = map(int, size.split("x"))
-    # Prefer the exact aspect on the provider's 16-pixel grid.
-    divisor = gcd(width, height)
-    step = max(width, height) // divisor * 16
-    multiple = max(1, round(256 / step))
-    if step * multiple <= min(384, max(width, height)):
-        w, h = (n // divisor * 16 * multiple for n in (width, height))
-        if min(w, h) >= 32:
-            return f"{w}x{h}"
     scale = min(1, 256 / max(width, height))
-    return "x".join(str(max(32, round(n * scale / 16) * 16)) for n in (width, height))
+    return "x".join(str(max(32, round(n * scale / 32) * 32)) for n in (width, height))
 
 
 def record(provider, request, folder):
@@ -140,6 +132,9 @@ def choose(provider, request, unit, cache, folder):
             result.update(choice, seed=seed, fallback=False)
             break
         if row.get("speech", {}).get("unavailable"):
+            break
+        # A fault that repeats word for word does not depend on the seed.
+        if row.get("error") and [r.get("error") for r in rows[-2:-1]] == [row["error"]]:
             break
     if result["fallback"]:
         result["note"] = "No draft passed speech checks. Filming with native dialogue."

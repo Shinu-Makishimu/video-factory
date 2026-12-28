@@ -196,7 +196,7 @@ def test_retake_and_resume(doc, tmp_path, monkeypatch):
     assert report["seed"] == 104730 and not report["fallback"]
     assert len(report["attempts"]) == 2 and report["seconds"] > 0
     a, b, c, d = fake.calls
-    assert a["resolution"] == "240x144" and a["prompt"] == b["prompt"]
+    assert a["resolution"] == "256x160" and a["prompt"] == b["prompt"]
     assert c["resolution"] == "320x192" and c["audio_prompt_type"] == "AS"
     assert "audio_guide2" not in c and "<Audio" not in c["prompt"]
     assert dict(c, seed=d["seed"]) == d and c["seed"] != d["seed"]
@@ -299,9 +299,18 @@ def test_plain_prompt_and_long_scene(doc, tmp_path):
         build(tmp_path, doc)
 
 
+def test_repeated_fault_stops_drafts(tmp_path, monkeypatch):
+    monkeypatch.setattr(sound, "record", Mock())
+    monkeypatch.setattr(sound, "listen", Mock(side_effect=ValueError("wrong size")))
+    settings = dict(resolution="1024x576", seed=1)
+    request = dict(settings=settings, sound_first=dict(limit=6, seed=1))
+    result = sound.choose(None, request, {}, None, tmp_path)
+    assert result["fallback"] and len(result["attempts"]) == 2
+
+
 def test_draft_size():
-    assert sound.resolution("1024x576") == "256x144"
-    assert sound.resolution("576x1024") == "144x256"
+    assert sound.resolution("1024x576") == "256x128"
+    assert sound.resolution("576x1024") == "128x256"
     assert sound.resolution("1024x1024") == "256x256"
     assert sound.resolution("160x96") == "160x96"
 
