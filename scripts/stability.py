@@ -27,6 +27,11 @@ def reasons(attempt):
         for a in review.get("results", [])
         if not a["passed"] and a["weight"] == "must"
     ]
+    heard = attempt.get("speech") or {}
+    if heard.get("unavailable"):
+        lost.append("speech not checked")
+    elif heard and not heard["passed"]:
+        lost.append("speech")
     return blocking + lost or ["technical"]
 
 

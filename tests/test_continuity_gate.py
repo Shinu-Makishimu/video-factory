@@ -303,3 +303,25 @@ def test_shot_must_open_on_its_picture(tmp_path, kept):
     assert report["blocked"] is not kept
     found = [r["check"] for r in report["incidents"]]
     assert found == ([] if kept else ["opening_lost"])
+
+
+@pytest.mark.parametrize("zoom", [1.0, 1.2])
+def test_a_tripod_shot_may_not_drift(tmp_path, zoom):
+    rng = np.random.default_rng(4)
+    wall = cv2.resize(rng.integers(0, 255, (54, 96, 3), np.uint8), (768, 432))
+    src = tmp_path / "shot.mp4"
+    images = tmp_path / "images"
+    images.mkdir()
+    for i in range(24):
+        turn = cv2.getRotationMatrix2D((384, 216), 0, 1 + (zoom - 1) * i / 23)
+        frame = cv2.warpAffine(wall, turn, (768, 432))
+        # Someone crossing the picture is not a camera move.
+        frame[150:350, 20 * i : 20 * i + 150] = 90
+        write_image(images / f"{i:02}.png", frame)
+    ff(src, "-framerate", "24", "-i", images / "%02d.png")
+    write(tmp_path / "qa.json", dict(frames=24, fps=24, size=[768, 432]))
+    result = dict(qa=tmp_path / "qa.json")
+    report, _ = assess(dict(held_camera=True), result, src, None)
+    found = [r["check"] for r in report["incidents"]]
+    assert found == ([] if zoom == 1 else ["camera_moved"])
+    assert not assess({}, result, src, None)[0]["blocked"]

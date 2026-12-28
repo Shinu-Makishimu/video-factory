@@ -14,6 +14,10 @@ from video_factory.qa.visual import corners
 from video_factory.storage import digest, environment, read
 
 OPENING = 0.6
+# A take on a tripod measures a zoom of 1.00 and a shift of 0.00 of the width.
+ZOOMED = 0.05
+SHIFTED = 0.03
+MATCHED = 25
 
 
 def delta(a, b):
@@ -154,6 +158,57 @@ def opening(picture, frame):
     return float((a * b).sum()) / energy if energy > a.size else 1.0
 
 
+def camera(before, after):
+    """Return zoom and shift of the set, or None when too little of it is shared."""
+    a, b = (
+        cv2.cvtColor(
+            cv2.resize(x, (768, 432), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY
+        )
+        for x in (before, after)
+    )
+    sift = cv2.SIFT_create(2500)
+    (points, first), (others, second) = (sift.detectAndCompute(x, None) for x in (a, b))
+    if first is None or second is None or len(second) < 2:
+        return None
+    pairs = [
+        near
+        for near, far in cv2.BFMatcher().knnMatch(first, second, k=2)
+        if near.distance < 0.75 * far.distance
+    ]
+    if len(pairs) < MATCHED:
+        return None
+    # The set outvotes whoever moves in front of it.
+    matrix, kept = cv2.estimateAffinePartial2D(
+        np.float32([points[x.queryIdx].pt for x in pairs]),
+        np.float32([others[x.trainIdx].pt for x in pairs]),
+        method=cv2.RANSAC,
+        ransacReprojThreshold=3,
+    )
+    if matrix is None or kept.sum() < MATCHED:
+        return None
+    centre = np.array([384, 216])
+    shift = np.hypot(*(matrix @ [*centre, 1] - centre)) / 768
+    return float(np.hypot(matrix[0, 0], matrix[1, 0])), float(shift)
+
+
+def drift(src, n):
+    """Find where a camera that must stand still has left its first framing."""
+    base = None
+    for i in sorted({min(2, n - 1), n // 8, n // 4, n // 2, 3 * n // 4, n - 1}):
+        frame = next(frames(src, i, i + 1, 1))[1]
+        if base is None:
+            base = frame
+            continue
+        moved = camera(base, frame)
+        if moved and (abs(moved[0] - 1) > ZOOMED or moved[1] > SHIFTED):
+            return dict(
+                check="camera_moved",
+                frames=[i, i + 1],
+                peak=round(max(abs(moved[0] - 1), moved[1]), 4),
+                severity="blocking",
+            )
+
+
 def assess(unit, result, src, prior, rate=None):
     """Use rate for the episode clock. Scene frames keep their own rate."""
     qa = read(result["qa"])
@@ -188,6 +243,8 @@ def assess(unit, result, src, prior, rate=None):
                     severity="blocking",
                 )
             )
+    if unit.get("held_camera") and (finding := drift(src, n)):
+        rows.append(finding)
     enabled = bool(cfg.get("static") and cfg.get("environment_asset"))
     if enabled:
         rows.extend(sustained(frames(src, 0, n, 1), unit, fps))

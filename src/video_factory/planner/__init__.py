@@ -283,6 +283,10 @@ def plan(path):
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
             item = unit(doc, scene, path, assets, files)
+            if scene.get("prompt_format") == "sections" and not any(
+                action.get("camera") for action in scene["actions"]
+            ):
+                item["held_camera"] = True
             if speech:
                 item["speech_check"] = speech
                 item["dialogue"] = scene.get("dialogue", [])

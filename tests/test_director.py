@@ -132,6 +132,7 @@ def test_scenario_plans_offline(doc):
         third["request"]["keep_frames"] + 1
         == (third["request"]["settings"]["video_length"])
     )
+    assert first["held_camera"]
     assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
 
 
