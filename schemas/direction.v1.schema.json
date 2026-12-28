@@ -463,6 +463,9 @@
                 "feel": {
                   "$ref": "#/$defs/text"
                 },
+                "steps": {
+                  "type": "boolean"
+                },
                 "camera": {
                   "$ref": "#/$defs/text"
                 },

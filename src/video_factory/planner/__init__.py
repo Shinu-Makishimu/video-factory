@@ -60,6 +60,26 @@ def dialogue_slots(scene):
         start = end
 
 
+def step_slots(scene, speech):
+    """Keep timing out of the generation request. Protect untimed speech globally."""
+    actions = scene.get("actions", [])
+    spoken = {line.get("action_id") for line in scene.get("dialogue", [])}
+    unknown = spoken - {action["id"] for action in actions}
+    start = 0
+    for action in actions:
+        end = start + action["duration_seconds"]
+        if action.get("steps"):
+            yield dict(
+                id=action["id"],
+                start=start,
+                end=end,
+                dialogue=bool(
+                    unknown or action["id"] in spoken or speech == "allow_extra"
+                ),
+            )
+        start = end
+
+
 def unit(doc, scene, path, assets, files):
     duration = scene["duration_seconds"]
     finish = dict(version=3, **scene.get("finish", {}))
@@ -293,6 +313,8 @@ def plan(path):
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
             item = unit(doc, scene, path, assets, files)
+            if steps := list(step_slots(scene, speech)):
+                item["steps"] = steps
             if scene.get("prompt_format") == "sections" and not any(
                 action.get("camera") for action in scene["actions"]
             ):
