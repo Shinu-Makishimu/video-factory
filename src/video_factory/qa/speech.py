@@ -13,8 +13,19 @@ import numpy as np
 from video_factory.planner import dialogue_slots
 from video_factory.postprocessing import media
 from video_factory.qa import hybrid
-from video_factory.qa.speech_chain import normalize, reactions, words
+from video_factory.qa.speech_chain import (
+    dialogue_words,
+    language_rules,
+    normalize,
+    once,
+    reactions,
+    unmatched,
+    words,
+)
 from video_factory.storage import digest, environment, read
+
+SPEECH_VERSION = 2
+EXTRA_SECONDS = 0.7
 
 
 def compare(scene, transcript):
@@ -99,13 +110,49 @@ def characters(text):
     return result
 
 
+def span_extras(unit, rows):
+    def tokens(text, language):
+        sounds = language_rules(language, "homophones") or {}
+        return [sounds.get(w, w) for w in dialogue_words(text, language)]
+
+    script = unit.get("dialogue", [])
+    timed = [line for line, _, _ in dialogue_slots(unit)]
+    if len(timed) == len(script):
+        script = timed
+    codes = {
+        r["requested_language"]: r["expected_language"]
+        for r in rows
+        if "requested_language" in r
+    }
+    expected = []
+    for line in script:
+        lang = line["language"].strip().lower()
+        expected.extend(tokens(line["text"], codes.get(lang, lang)))
+    parts = []
+    spans = []
+    for row in rows:
+        for (start, end), text in zip(row["spans"], row["alone"], strict=True):
+            part = once(words(text))
+            parts.append("".join(tokens(" ".join(part), row.get("language", ""))))
+            spans.append([start, end, " ".join(part)])
+    skipped = unmatched(expected, parts)
+    return None if skipped is None else [spans[i] for i in skipped]
+
+
+def duration(spans):
+    return round(sum(end - start for start, end, *_ in spans), 6)
+
+
 def grade(unit, rows):
+    extra = unit["speech_check"] == "allow_extra"
+    surplus = []
+    if not extra and all("alone" in row for row in rows):
+        surplus = span_extras(unit, rows)
     heard = []
     for row in rows:
         if row["spans"] and row["no_speech"] < 0.45 and row["logprob"] > -1:
             heard.append(row["heard"])
     transcript = " ".join(heard).strip()
-    extra = unit["speech_check"] == "allow_extra"
     script = unit.get("dialogue", [])
     # A recognizer hears a hum or a gasp only by chance, so it cannot reject a take.
     lines = [line for line in script if not set(words(line["text"])) <= reactions()]
@@ -148,6 +195,31 @@ def grade(unit, rows):
             or len(missing) > size // 4
             or (not extra and (invented or insertions > 1))
         )
+    if surplus is None:
+        result["span_complete"] = False
+    if surplus:
+        heard_extra = [w for _, _, text in surplus for w in tokenize(text)]
+        if duration(surplus) >= EXTRA_SECONDS:
+            result["transcript_exact"] = not result["changes"]
+            result["extra"] = surplus
+            result["changes"].append(
+                dict(
+                    kind="insert",
+                    expected=[],
+                    heard=heard_extra,
+                    lines=[],
+                    extra=surplus,
+                )
+            )
+            failed = True
+        else:
+            result["notes"] = surplus
+            if (
+                not script
+                or all(c["kind"] == "insert" for c in result["changes"])
+                and [w for c in result["changes"] for w in c["heard"]] == heard_extra
+            ):
+                failed = False
     return dict(
         result,
         transcript=transcript,
@@ -204,6 +276,11 @@ def validate(result, spec):
     for row in result:
         if not isinstance(row["spans"], list) or not isinstance(row["heard"], str):
             raise ValueError("Invalid speech observation")
+        if "alone" in row and (
+            len(row["alone"]) != len(row["spans"])
+            or not all(isinstance(text, str) for text in row["alone"])
+        ):
+            raise ValueError("Incomplete span readings")
         if row["spans"] and not (
             0 <= row["no_speech"] <= 1 and -float("inf") < row["logprob"] <= 0
         ):
@@ -224,7 +301,7 @@ def checked(cache, name, key, src, config, cfg, report, **spec):
             work.mkdir(exist_ok=True)
             output = work / "observations.json"
             options = dict(spec)
-            if "script" in spec:
+            if "script" in spec or spec.get("gate"):
                 options["batch_size"] = (
                     config.get("speech_batch_size", 4) if target == "cuda" else 1
                 )
@@ -289,8 +366,8 @@ def hush(audio, spans, remove, rate=48000):
     return result
 
 
-def clean(src, unit, config, cache, report=None):
-    """Remove words nobody wrote from a take. Return None when that is unsafe."""
+def isolate(src, unit, config, cache, report):
+    """Search for a cut when the whole transcript itself contains insertions."""
     lines = unit.get("dialogue", [])
     languages = {line["language"] for line in lines}
     if len(languages) != 1 or unit["duration_seconds"] > 30:
@@ -299,16 +376,15 @@ def clean(src, unit, config, cache, report=None):
     script = " ".join(line["text"] for line in lines)
 
     checksum = digest(src)
-    # Keep the historical CPU key for both devices.
     key = [
         checksum,
         script,
         sorted(languages),
         dict(cfg, device="cpu"),
         model.stat().st_mtime_ns,
-        1,
+        SPEECH_VERSION,
     ]
-    found = checked(
+    return checked(
         cache,
         "surplus",
         key,
@@ -319,7 +395,40 @@ def clean(src, unit, config, cache, report=None):
         script=script,
         language=next(iter(languages)),
     )
-    if not found["remove"]:
+
+
+def exact(report):
+    return not (
+        report["unavailable"]
+        or report["failed_must"]
+        or report.get("changes")
+        or report.get("extra")
+    )
+
+
+def clean(src, unit, config, cache, report=None, *, evidence=None):
+    """Use only whole VAD spans and check the actual encoded result."""
+    evidence = evidence or inspect(src, unit, config, cache)
+    if (
+        evidence.get("unavailable")
+        or not evidence.get("failed_must")
+        or unit.get("speech_check") == "allow_extra"
+        or not evidence.get("span_complete", True)
+        or any(c["kind"] != "insert" for c in evidence["changes"])
+    ):
+        return None
+    if evidence.get("extra"):
+        found = dict(
+            spans=[span for row in evidence["observations"] for span in row["spans"]],
+            remove=[[a, b] for a, b, _ in evidence["extra"]],
+        )
+        if report is not None:
+            report.update(
+                device="cache", seconds=0, device_reason="using span readings"
+            )
+    else:
+        found = isolate(src, unit, config, cache, report)
+    if not found or not found["remove"]:
         return None
 
     def cut(folder):
@@ -336,7 +445,13 @@ def clean(src, unit, config, cache, report=None):
             *("-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"),
         )
 
-    return cache.stage("cleaned", [checksum, found, 2], cut), found["remove"]
+    path = cache.stage("cleaned", [digest(src), found, 2], cut)
+    verified = inspect(path, unit, config, cache)
+    if report is not None:
+        report["verification"] = verified
+    if not exact(verified):
+        return None
+    return path, found["remove"]
 
 
 def inspect(src, unit, config, cache):
@@ -345,16 +460,27 @@ def inspect(src, unit, config, cache):
         model, cfg = listener(config)
         slots = list(windows(unit))
         stat = model.stat()
+        allow_extra = unit["speech_check"] == "allow_extra"
         key = [
             digest(src),
             slots,
             dict(cfg, device="cpu"),
             stat.st_size,
             stat.st_mtime_ns,
-            1,
+            SPEECH_VERSION,
+            allow_extra,
         ]
         rows = checked(
-            cache, "speech", key, src, config, cfg, report, slots=slots, gate=True
+            cache,
+            "speech",
+            key,
+            src,
+            config,
+            cfg,
+            report,
+            slots=slots,
+            gate=True,
+            allow_extra=allow_extra,
         )
         result = grade(unit, rows)
         return dict(

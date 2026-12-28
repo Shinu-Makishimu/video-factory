@@ -348,7 +348,12 @@ def rescue(unit, render, current, attempt, take, prior, fps, cache):
     """Cut surplus words from a take that has no other fault."""
     try:
         found = speech.clean(
-            take["master"], unit, environment(), cache, take["speech"]["isolate"]
+            take["master"],
+            unit,
+            environment(),
+            cache,
+            take["speech"]["isolate"],
+            evidence=take["speech"],
         )
         if not found:
             return None
@@ -362,7 +367,11 @@ def rescue(unit, render, current, attempt, take, prior, fps, cache):
     except Exception as exc:
         logging.warning("Speech of %s was not cleaned: %s", unit["id"], exc)
         return None
-    if review["failed_must"] or review["unavailable"]:
+    if (
+        review["failed_must"]
+        or review["unavailable"]
+        or not speech.exact(entry["speech"])
+    ):
         return None
     if "sound_first" in take:
         entry["sound_first"] = take["sound_first"]
@@ -427,7 +436,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             review
             and not review["unavailable"]
             and not kept(entry)
-            and unit.get("dialogue")
+            and (unit.get("dialogue") or reports.get("speech", {}).get("extra"))
             and review["failed_must"]
             and review["failed_must"]
             == review["reports"].get("speech", {}).get("failed_must")
@@ -646,7 +655,11 @@ def execute(
                             checks_cache,
                             master=master,
                         )
-                        if baseline:
+                        if (
+                            baseline
+                            and baseline.get("sound_first", {}).get("version")
+                            == sound.VERSION
+                        ):
                             entry["sound_first"] = baseline["sound_first"]
                         entry.update(sha256=digest(entry["master"]))
                         return src, entry

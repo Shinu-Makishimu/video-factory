@@ -11,6 +11,7 @@ from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
 from video_factory.qa import hybrid, speech
 from video_factory.storage import digest, environment, read, write
 
+VERSION = 2
 RATE = 48000
 # The model ends its sound on a whole audio block, a little after the last picture.
 TAIL = 0.2
@@ -52,18 +53,35 @@ def listen(raw, request, unit, cache, row):
     report = row["speech"] = speech.inspect(source, unit, config, cache)
     if report["unavailable"]:
         return None
+    reason = "Passed without editing"
+    extra = speech.duration(report.get("extra", []))
+    removed = []
     if report["failed_must"]:
-        if any(c["kind"] != "insert" for c in report.get("changes", [])):
+        changes = report.get("changes", [])
+        if any(c["kind"] != "insert" for c in changes):
             return None
         report["isolate"] = {}
-        found = speech.clean(source, unit, config, cache, report["isolate"])
-        if not found:
-            return None
-        source, removed = found
-        report = row["cleaned"] = speech.inspect(source, unit, config, cache)
-        if report["unavailable"] or report["failed_must"]:
-            return None
-        report["removed"] = removed
+        try:
+            found = speech.clean(
+                source, unit, config, cache, report["isolate"], evidence=report
+            )
+        except Exception as exc:
+            row["clean_error"] = str(exc)
+            found = None
+        if found:
+            cleaned, cuts = found
+            check = report["isolate"].pop("verification", None)
+            if check is None:
+                check = speech.inspect(cleaned, unit, config, cache)
+            row["cleaned"] = check
+            if speech.exact(check):
+                source, removed, report = cleaned, cuts, check
+                report["removed"] = removed
+                reason = "Least speech removed"
+        if not removed:
+            if not extra or not report.get("transcript_exact"):
+                return None
+            reason = "Correct transcript with the shortest remaining extra voice"
 
     guide = cache.stage(
         "guide",
@@ -72,7 +90,14 @@ def listen(raw, request, unit, cache, row):
             folder, raw, source if "removed" in report else None, request
         ),
     )
-    return dict(guide=str(guide), sha256=digest(guide), speech=report)
+    return dict(
+        guide=str(guide),
+        sha256=digest(guide),
+        speech=report,
+        note=reason,
+        extra=extra or speech.duration(removed),
+        removed_seconds=speech.duration(removed),
+    )
 
 
 def extract(folder, raw, cleaned_source, request):
@@ -99,10 +124,17 @@ def extract(folder, raw, cleaned_source, request):
     return path
 
 
+def rank(choice):
+    if choice["removed_seconds"]:
+        return 1, choice["removed_seconds"]
+    if choice["extra"]:
+        return 2, choice["extra"]
+    return 0, 0
+
+
 def choose(provider, request, unit, cache, folder):
     receipt = folder / "selection.json"
-    if receipt.exists():
-        result = read(receipt)
+    if receipt.exists() and (result := read(receipt)).get("version") == VERSION:
         if not result["fallback"] and digest(result["guide"]) != result["sha256"]:
             raise ValueError("Changed kept soundtrack")
         return result
@@ -110,18 +142,19 @@ def choose(provider, request, unit, cache, folder):
     settings = request["settings"]
     size = resolution(settings["resolution"])
     rows = []
-    result = dict(attempts=rows, seconds=0, seed=None, fallback=True)
+    result = dict(
+        version=VERSION, attempts=rows, seconds=0, seed=None, fallback=True, extra=None
+    )
     for i in range(options["limit"]):
         seed = (options["seed"] + 104729 * i) % 2147483647 if i else options["seed"]
         draft = dict(request, settings=dict(settings, resolution=size, seed=seed))
         work = folder / str(i)
         saved = work / "check.json"
-        if saved.exists():
-            row = read(saved)
-        else:
+        row = read(saved) if saved.exists() else {}
+        if row.get("version") != VERSION:
             start = time.monotonic()
             raw = record(provider, draft, work)
-            row = dict(seed=seed, resolution=size)
+            row = dict(version=VERSION, seed=seed, resolution=size)
             try:
                 row["choice"] = listen(raw, draft, unit, cache, row)
             except Exception as exc:
@@ -131,9 +164,10 @@ def choose(provider, request, unit, cache, folder):
         choice = row.pop("choice", None)
         rows.append(row)
         result["seconds"] = round(result["seconds"] + row["seconds"], 3)
-        if choice:
+        if choice and (result["fallback"] or rank(choice) < rank(result)):
             result.update(choice, seed=seed, fallback=False)
-            break
+            if rank(choice)[0] == 0:
+                break
         if row.get("speech", {}).get("unavailable"):
             break
         # A fault that repeats word for word does not depend on the seed.

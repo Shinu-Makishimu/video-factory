@@ -129,7 +129,12 @@ def test_worker_voice_and_language(monkeypatch, target):
     assert not speech_worker.listen(spec, device)[0]["heard"]
     load.assert_not_called()
     vad.get_speech_timestamps.return_value = [dict(start=0, end=8000)]
-    assert speech_worker.listen(spec, device)[0]["heard"] == "round"
+    row = speech_worker.listen(spec, device)[0]
+    assert row["heard"] == "round" and row["alone"] == ["round"]
+    load.assert_called_once()
+    assert model.decode.call_count == 2
+    allowed = speech_worker.listen(dict(spec, allow_extra=True), device)[0]
+    assert "alone" not in allowed and model.decode.call_count == 3
     assert whisper.DecodingOptions.call_args.kwargs["language"] == "code"
     assert whisper.DecodingOptions.call_args.kwargs["fp16"] is False
     whisper.log_mel_spectrogram.return_value.to.return_value.half.assert_not_called()
@@ -137,7 +142,7 @@ def test_worker_voice_and_language(monkeypatch, target):
     model.detect_language.return_value = None, {"auto": 1}
     spec["slots"] = list(speech.windows(unit()))
     assert speech_worker.listen(spec, device)[0]["language"] == "auto"
-    assert model.encoder.call_count == 2
+    assert model.encoder.call_count == 3
 
 
 @pytest.fixture
@@ -335,7 +340,7 @@ def test_retry_after_isolate(tmp_path, configured, monkeypatch):
     def recognize(folder, name, cfg, source, output, **kw):
         calls.append((name, cfg["device"]))
         if name == "speech":
-            write(output, [observation("round" if read(source) else "other")])
+            write(output, [observation("round" if read(source) else "round other")])
         elif cfg["device"] == "cuda":
             assert kw["batch_size"] == 4
             raise RuntimeError("no cuda build")
@@ -486,3 +491,105 @@ def test_isolate_restores_order_before_ranking(monkeypatch):
     expected = speech_worker.isolate(spec, "cpu")
     assert expected["remove"] == [[5, 6]]
     assert speech_worker.isolate(dict(spec, batch_size=4), "cuda") == expected
+
+
+def isolated(whole, *texts, length=0.8):
+    return observation(
+        whole,
+        spans=[[i, i + length] for i in range(len(texts))],
+        alone=list(texts),
+        language="en",
+    )
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        ["Bring the", "blue", "book", "home"],
+        ["Bring the blue book home"],
+        ["Bring the bl", "ue book ho", "me"],
+        ["Bring the blue. " * 8, "Book home! " * 6],
+        ["Brink the blue", "bookhome"],
+    ],
+)
+def test_joined_readings(parts):
+    shot = unit("Bring the blue", "book home")
+    whole = "Bring the blue book home"
+    assert speech.grade(shot, [isolated(whole, *parts)])["passed"]
+    row = isolated(whole, "garlap", *parts, "frabble")
+    result = speech.grade(shot, [row])
+    assert not result["passed"]
+    assert result["extra"] == [
+        [0, 0.8, "garlap"],
+        [len(parts) + 1, len(parts) + 1.8, "frabble"],
+    ]
+    assert result["changes"][0]["kind"] == "insert"
+
+
+def test_extra_between_lines():
+    shot = unit("Wait here", "See you")
+    for line in shot["dialogue"]:
+        line["language"] = "en"
+    row = isolated("Wait here See you", "Wait hear", "garble. " * 12, "Sea you")
+    result = speech.grade(shot, [row])
+    assert result["extra"] == [[1, 1.8, "garble"]]
+    assert speech.grade(dict(shot, speech_check="allow_extra"), [row])["passed"]
+
+
+def test_short_voice_and_silence():
+    row = isolated("stay", "stay", "mmm", length=0.35)
+    result = speech.grade(unit("stay"), [row])
+    assert result["passed"] and result["notes"] == [[1, 1.35, "mmm"]]
+    assert speech.grade(unit(), [isolated("crunch", "crunch", length=0.3)])["passed"]
+    assert not speech.grade(unit(), [isolated("", "", length=0.7)])["passed"]
+    assert not speech.grade(unit(), [isolated("", "huh", "zzz", length=0.35)])["passed"]
+
+
+@pytest.mark.parametrize(
+    "whole", ["Bring the blue book", "Bring the blue book go garble"]
+)
+def test_missing_short_line_cannot_be_cut(monkeypatch, whole):
+    shot = unit("Bring the blue book", "Go")
+    row = isolated(whole, "Bring the blue book", "garble")
+    report = speech.grade(shot, [row])
+    assert not report["passed"] and not report.get("extra")
+    report.update(unavailable=None, failed_must=1)
+    search = Mock()
+    monkeypatch.setattr(speech, "isolate", search)
+    assert speech.clean(None, shot, {}, None, evidence=report) is None
+    search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "after,accepted",
+    [
+        (isolated("keep the blue book", "keep the blue book"), True),
+        (isolated("keep the blue book", "keep the blue book", "frabble"), False),
+        (isolated("keep the blue brook", "keep the blue book"), False),
+    ],
+)
+def test_clean_verifies_encoded_audio(
+    configured, tmp_path, monkeypatch, after, accepted
+):
+    shot = unit("keep the blue book")
+    src = tmp_path / "raw"
+    src.write_bytes(b"raw")
+    before = isolated("keep the blue book", "garble", "keep the blue book", "frabble")
+    calls = []
+
+    def recognize(folder, name, cfg, source, output, **kw):
+        calls.append(name)
+        write(output, [before if source == src else after])
+
+    def encode(path, *args):
+        path.write_bytes(b"encoded")
+        return path
+
+    monkeypatch.setattr(hybrid, "worker", recognize)
+    monkeypatch.setattr(hybrid, "pcm", Mock(return_value=np.zeros((192000, 2))))
+    monkeypatch.setattr(speech.media, "ff", encode)
+    result = speech.clean(src, shot, configured, Cache(tmp_path))
+    assert bool(result) is accepted
+    if result:
+        assert result[1] == [[0, 0.8], [2, 2.8]]
+    assert calls == ["speech", "speech"]

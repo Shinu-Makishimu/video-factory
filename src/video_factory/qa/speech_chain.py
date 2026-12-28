@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -119,6 +120,49 @@ def once(heard):
         if all(w == heard[i % size] for i, w in enumerate(heard)):
             return heard[:size]
     return heard
+
+
+def unmatched(script, parts):
+    """Align joined characters, allowing a free skip only at a span boundary.
+
+    Each column holds the edit cost for that script prefix and the skipped
+    spans. Keeping adjacent parts joins them even in the middle of a word.
+    """
+    target = "".join(script)
+    row = [(j, ()) for j in range(len(target) + 1)]
+    for i, part in enumerate(parts):
+        skip = [(cost, ids + (i,)) for cost, ids in row]
+        if not part:
+            row = skip
+            continue
+        for char in part:
+            previous = row
+            row = [(previous[0][0] + 1, previous[0][1])]
+            for j, expected in enumerate(target, 1):
+                cost, ids = previous[j - 1]
+                gap, missing = min(previous[j], row[-1])
+                row.append(min((cost + (char != expected), ids), (gap + 1, missing)))
+        row = [min(keep, drop, key=lambda x: x[0]) for keep, drop in zip(row, skip)]
+
+    cost, skipped = row[-1]
+    if not cost:
+        return skipped
+    if cost * 3 > len(target):
+        return None
+    # Global similarity can hide a missing short word or even a whole line.
+    kept = "".join(part for i, part in enumerate(parts) if i not in skipped)
+    covered = set()
+    for start, _, size in SequenceMatcher(
+        None, target, kept, autojunk=False
+    ).get_matching_blocks():
+        covered.update(range(start, start + size))
+    start = 0
+    for word in script:
+        end = start + len(word)
+        if len(covered.intersection(range(start, end))) * 3 < 2 * len(word):
+            return None
+        start = end
+    return skipped
 
 
 def ranked(choices, spans, heard, script, limit=4):

@@ -253,6 +253,7 @@ def test_uncertain(doc, tmp_path):
 
 
 def test_clean_continuation(doc, tmp_path, monkeypatch):
+    doc["generation"]["draft_limit"] = 1
     first = doc["scenes"][0]
     doc["scenes"].append(dict(first, id="two", previous_frame=True))
     first.pop("dialogue")
@@ -340,3 +341,72 @@ def test_waveform():
     assert not sound.compare(a[:-12000], a)["passed"]
     delayed = sound.compare(a, np.roll(a, 2400, axis=0))
     assert not delayed["passed"] and delayed["lag"] == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize(
+    "drafts,winner,tries",
+    [
+        (["cut", "raw", "good", "good"], 2, 3),
+        (["cut", "cut", "raw"], 1, 3),
+        (["raw", "raw", "wrong"], 1, 3),
+        (["wrong", "wrong"], None, 2),
+    ],
+)
+def test_choice_and_old_receipts(tmp_path, monkeypatch, drafts, winner, tries):
+    provider = Mock()
+    request = dict(
+        settings=dict(resolution="512x320"), sound_first=dict(seed=7, limit=len(drafts))
+    )
+    cache = Mock()
+    cache.stage.return_value = tmp_path / "guide.wav"
+    cache.stage.return_value.touch()
+    monkeypatch.setattr(sound.assembly, "validate_master", Mock())
+    monkeypatch.setattr(sound, "environment", dict)
+    unit = dict(
+        id="take",
+        duration_seconds=7,
+        speech_check="script",
+        dialogue=[dict(text="Welcome back", language="en")],
+    )
+    reports = []
+    cuts = []
+    write(tmp_path / "selection.json", dict(fallback=True))
+    for i, kind in enumerate(drafts):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        raw = folder / "raw"
+        raw.touch()
+        write(folder / "draft.json", dict(path=str(raw), sha256=digest(raw)))
+        write(folder / "check.json", dict(seconds=0, choice=None))
+        if kind == "good":
+            reports.append(grade(True))
+        elif kind == "wrong":
+            reports.append(dict(grade(False), changes=[dict(kind="delete")]))
+        else:
+            end = 4 - i
+            row = dict(
+                heard="Welcome back",
+                no_speech=0.1,
+                logprob=-0.1,
+                spans=[[0, end], [5, 6]],
+                alone=["garble", "Welcome back"],
+            )
+            reports.append(grade(False) | speech.grade(unit, [row]))
+            cuts.append((folder / "cut", [[0, end]]) if kind == "cut" else None)
+            if kind == "cut":
+                reports.append(grade(True))
+    listen = Mock(side_effect=reports)
+    monkeypatch.setattr(speech, "inspect", listen)
+    monkeypatch.setattr(speech, "clean", Mock(side_effect=cuts))
+    args = provider, request, unit, cache, tmp_path
+    result = sound.choose(*args)
+    assert len(result["attempts"]) == tries
+    assert result["note"] and result["fallback"] == (winner is None)
+    if winner is not None:
+        assert result["seed"] == result["attempts"][winner]["seed"]
+        assert result["extra"] == (0 if drafts[winner] == "good" else 4 - winner)
+        assert bool(result["removed_seconds"]) == (drafts[winner] == "cut")
+    count = listen.call_count
+    assert sound.choose(*args) == result
+    assert listen.call_count == count
+    provider.generate.assert_not_called()

@@ -224,6 +224,15 @@ def listen(spec, device):
         return dict(heard=z.text, no_speech=z.no_speech_prob, logprob=z.avg_logprob)
 
     if gate:
+        if not spec.get("allow_extra"):
+            size = spec.get("batch_size", 1)
+            for slot, row in zip(spec["slots"], results, strict=True):
+                row["requested_language"] = slot.get("language", "").strip().lower()
+                row["alone"] = []
+                if spans := row["spans"]:
+                    row["alone"] = fragments(
+                        model, device, row["language"], audio, spans, size
+                    )
         return results
     align_scenes(spec["slots"], results, regions, spec.get("variants", {}), recognize)
     return results
@@ -306,6 +315,26 @@ def readings(model, device, language, parts, batch_size):
                 yield result.text
 
 
+def fragments(model, device, language, audio, spans, batch_size):
+    """Group short encoder windows by length, then restore VAD order."""
+    parts = [
+        (
+            min(30, int(end - start) + 4),
+            i,
+            audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)],
+        )
+        for i, (start, end) in enumerate(spans)
+    ]
+    if batch_size > 1:
+        parts.sort(key=lambda item: item[0])
+    alone = [None] * len(parts)
+    cuts = ((seconds, cut) for seconds, _, cut in parts)
+    texts = readings(model, device, language, cuts, batch_size)
+    for (_, i, _), text in zip(parts, texts, strict=True):
+        alone[i] = text
+    return alone
+
+
 def isolate(spec, device):
     """Find speech whose removal leaves exactly the script."""
     from silero_vad import get_speech_timestamps, load_silero_vad
@@ -328,20 +357,10 @@ def isolate(spec, device):
         return readings(model, device, language, parts, spec.get("batch_size", 1))
 
     if len(choices) > len(spans):
-        parts = [
-            (
-                min(30, int(end - start) + 4),
-                i,
-                audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)],
-            )
-            for i, (start, end) in enumerate(spans)
-        ]
-        if spec.get("batch_size", 1) > 1:
-            parts.sort(key=lambda item: item[0])
-        alone = [None] * len(parts)
-        texts = read((seconds, cut) for seconds, _, cut in parts)
-        for (_, i, _), text in zip(parts, texts, strict=True):
-            alone[i] = said(text)
+        texts = fragments(
+            model, device, language, audio, spans, spec.get("batch_size", 1)
+        )
+        alone = [said(text) for text in texts]
         choices = ranked(choices, spans, alone, script)
 
     def candidates():
