@@ -135,6 +135,8 @@ def test_scenario_plans_offline(doc):
         == (third["request"]["settings"]["video_length"])
     )
     assert first["held_camera"]
+    assert first["lasting"] == "review"
+    assert second["lasting"] == third["lasting"] == "strict"
     assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
 
 
@@ -198,6 +200,17 @@ def test_a_moving_camera_and_a_new_light(doc):
     assert moving["lighting"] == "noon turns into dusk"
     assert "locked" not in moving["camera"]
     assert not any("same camera" in c for c in moving["constraints"])
+
+
+def test_lasting_follows_this_shot_only(doc):
+    doc["shots"][0]["light"] = "dusk"
+    doc["shots"][1]["beats"][0]["camera"] = "pull back"
+    doc["shots"][2]["set_change"] = True
+    loaded, shots, _ = compiled(doc)
+    write("job.json", scenario(loaded, shots, frames(orders(loaded, shots))))
+    first, second, third = plan("job.json")["units"]
+    assert "lasting" not in first and "lasting" not in second
+    assert "background" not in third and third["lasting"] == "review"
 
 
 def test_a_short_take_with_a_short_line_is_noted(doc):

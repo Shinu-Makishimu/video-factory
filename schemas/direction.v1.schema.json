@@ -432,6 +432,9 @@
               }
             ]
           },
+          "set_change": {
+            "type": "boolean"
+          },
           "allow_unscripted": {
             "type": "boolean"
           },

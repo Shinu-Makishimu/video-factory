@@ -319,6 +319,11 @@ def plan(path):
                 action.get("camera") for action in scene["actions"]
             ):
                 item["held_camera"] = True
+                if "lasting" in scene and not any(
+                    a.get("lighting") for a in scene["actions"]
+                ):
+                    changes = any(a.get("transitions") for a in scene["actions"])
+                    item["lasting"] = "review" if changes else scene["lasting"]
             if speech:
                 item["speech_check"] = speech
                 item["dialogue"] = scene.get("dialogue", [])
