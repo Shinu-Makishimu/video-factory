@@ -118,14 +118,18 @@ def compose(scene, ordered, voices):
         elapsed = end
     body.extend(sentence(f"At the end the {k} is {v}") for k, v in states.items())
     if any(name in subjects for name in spoken):
-        body.append("Lips move in sync with the spoken line.")
+        # A mouth demanded of a robot or a tin can would be drawn onto it.
+        body.append(
+            "The speaker performs the line in sync, with natural lip movement only "
+            "if the design has a mouth."
+        )
     if spoken:
         body.append(
             "Every line is complete and no other words are spoken. Whoever does not "
-            "speak keeps the mouth closed."
+            "speak stays silent."
         )
     elif scene.get("speech_direction"):
-        body.append("Nobody speaks and all mouths stay closed.")
+        body.append("Nobody speaks.")
     body.extend(sentence(c) for c in scene.get("constraints", []))
     if avoid := scene.get("negative_instructions"):
         body.append(sentence("The take is free of " + ", ".join(avoid)))
