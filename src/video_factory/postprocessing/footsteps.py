@@ -38,33 +38,93 @@ def blend(target, source, fade):
     target[-fade:] += (source[-fade:] - target[-fade:]) * ramp[::-1]
 
 
-def relocate(audio, rate, hits, targets):
-    """Replace impact windows only. Preserve other sounds between them."""
+def walking_ranges(targets, rate):
+    """Keep pauses between distinct runs out of the edit."""
+    period = np.median(np.diff(targets))
+    cuts = np.flatnonzero(np.diff(targets) > 1.5 * period) + 1
+    for run in np.split(targets, cuts):
+        yield run[0] - round(period / 2), run[-1] + round(rate * 0.24)
+
+
+def palette(audio, hits, lead, tail):
+    """Rank isolated attacks above their tails, excluding the next attack."""
+    sounds = []
+    for hit, following in zip(hits, [*hits[1:], len(audio)]):
+        end = min(hit + tail, following - lead)
+        if hit < lead or end - hit < 4 * lead:
+            continue
+        sound = audio[hit - lead : end]
+        power = np.mean(sound[lead : 4 * lead] ** 2)
+        decay = np.mean(sound[-lead:] ** 2)
+        if power > 2 * decay:
+            sounds.append((power / np.sqrt(decay + 1e-12), power, sound))
+    return sorted(sounds, key=lambda item: item[0], reverse=True)[:5]
+
+
+def quiet_tone(audio, size, lead, hits):
+    """Avoid sampling even a faint detected attack as room tone."""
+    for length in (size, 5 * lead):
+        pieces = (
+            audio[i : i + length]
+            for i in range(0, len(audio) - length + 1, lead)
+            if not any(i - length < hit < i + length for hit in hits)
+        )
+        tone = min(pieces, key=lambda x: np.max(np.abs(x)), default=None)
+        if tone is not None:
+            return np.pad(tone, ((0, size - length), (0, 0)), mode="reflect")
+
+
+def erase(result, ranges, hits, tone, lead):
+    """Clip fades to the run boundaries, including at a pause."""
+    for lo, hi in ranges:
+        for i in hits:
+            if lo <= i < hi:
+                begin = max(0, lo, i - lead)
+                end = min(len(result), hi, i - lead + len(tone))
+                if end - begin < 2 * lead:
+                    return False
+                blend(result[begin:end], tone[: end - begin], lead)
+    return True
+
+
+def relocate(audio, rate, hits, targets, protected=()):
+    """Erase old attacks before placing a varied set of clean native sounds."""
     lead = round(rate * 0.02)
-    gaps = [b - a for seq in (hits, targets) for a, b in zip(seq, seq[1:])]
-    tail = min(round(rate * 0.24), min(gaps, default=rate) - lead)
+    tail = min(round(rate * 0.24), min(np.diff(targets)) - lead)
     size = lead + tail
-    points = hits + targets
-    if min(points) < lead or max(points) + tail > len(audio):
+    if min(targets) < lead or max(targets) + tail > len(audio):
         return None
-    if tail < 2 * lead:
+    if tail < 4 * lead:
         return None
-    windows = [audio[i - lead : i + tail] for i in hits]
-    pieces = (audio[i : i + size] for i in range(0, len(audio) - size + 1, lead))
-    tone = min(pieces, key=lambda x: np.max(np.abs(x)))
-    if np.mean(tone**2) * 4 >= np.median([np.mean(w**2) for w in windows]):
+    sounds = palette(audio, hits, lead, tail)
+    if not sounds:
         return None
+    tone = quiet_tone(audio, size, lead, [*hits, *protected])
+    if tone is None:
+        return None
+    floor = np.mean(tone**2)
+    sounds = [item for item in sounds if item[1] > 4 * floor]
+    if not sounds:
+        return None
+
     result = audio.copy()
-    for i in hits:
-        blend(result[i - lead : i + tail], tone, lead)
-    strongest = max(windows, key=lambda w: np.max(np.abs(w)))
-    if len(windows) > len(targets):
-        windows = [
-            windows[round(i)] for i in np.linspace(0, len(windows) - 1, len(targets))
-        ]
+    if not erase(result, walking_ranges(targets, rate), hits, tone, lead):
+        return None
+
+    # Follow gradual changes in loudness without repeating the same attack level.
+    levels = [np.mean(audio[i : i + 3 * lead] ** 2) for i in hits]
+    envelope = [np.median(levels[max(0, i - 1) : i + 2]) for i in range(len(hits))]
+    rng = np.random.default_rng(0)
     for n, i in enumerate(targets):
-        sound = windows[n] if n < len(windows) else strongest
-        blend(result[i - lead : i + tail], sound, lead)
+        _, power, sound = sounds[n % len(sounds)]
+        background = np.mean(result[max(0, i - 7 * lead) : i] ** 2)
+        level = max(np.interp(i, hits, envelope), 20 * background)
+        gain = min(1.0, np.sqrt(level / power)) * rng.uniform(0.85, 1.0)
+        attack = np.zeros_like(sound)
+        blend(attack, sound * gain, lead)
+        result[i - lead : i - lead + len(sound)] += attack
+    if np.max(np.abs(result)) > max(1, np.max(np.abs(audio))):
+        return None
     return result
 
 
@@ -103,18 +163,39 @@ def align(audio, rate, fps, start, contacts):
         return audio, dict(report, status="no_impacts")
     if len(hits) == len(contacts) and all(abs(x) <= 2 for x in before):
         return audio, dict(report, status="aligned")
-    # A short confident run cannot explain impacts throughout a longer action.
-    span = 1.25 * np.median(np.diff(contacts)) if len(contacts) > 1 else 0
-    if any(min(abs(o - c) for c in contacts) > span for o in onsets):
+    if len(contacts) < 3:
         return audio, dict(report, status="unsafe_edit")
     targets = [round(c * rate / fps) - start for c in contacts]
-    edited = relocate(audio, rate, hits, targets)
+    ranges = list(walking_ranges(targets, rate))
+
+    def walking(i):
+        return any(lo <= i < hi for lo, hi in ranges)
+
+    steps = [i for i in hits if walking(i)]
+    protected = [i for i in hits if not walking(i)]
+    before = offsets(contacts, frames(steps))
+    report.update(offsets_before=before, offsets_after=before)
+    if not steps or (len(steps) == len(contacts) and all(abs(x) <= 2 for x in before)):
+        return audio, dict(report, status="unsafe_edit")
+    # Never let a fade or a tail overlap an unrelated attack.
+    if any(abs(i - j) < 0.26 * rate for i in protected for j in steps + targets):
+        return audio, dict(report, status="unsafe_edit")
+    edited = relocate(audio, rate, steps, targets, protected)
     if edited is not None:
-        after = frames(impacts(edited, rate))
+        checked = impacts(edited, rate)
+        after = frames([i for i in checked if walking(i)])
         delta = offsets(contacts, after)
-        if len(after) == len(contacts) and all(abs(x) <= 2 for x in delta):
+        outside = [i for i in checked if not walking(i)]
+        if (
+            outside == protected
+            and len(after) == len(contacts)
+            and all(abs(x) <= 2 for x in delta)
+        ):
             return edited, dict(
-                report, status="adjusted", onsets_after=after, offsets_after=delta
+                report,
+                status="adjusted",
+                onsets_after=frames(checked),
+                offsets_after=delta,
             )
     return audio, dict(report, status="unsafe_edit")
 
@@ -143,9 +224,9 @@ def process(folder, src, native, slots, fps, stream):
             reports.append(dict(id=slot["id"], status="dialogue"))
             continue
         first, last = round(start * rate), round(end * rate)
-        contacts = gait.contacts(src, round(start * fps), round(end * fps), fps)
+        contacts, inferred = gait.detect(src, round(start * fps), round(end * fps), fps)
         audio[first:last], report = align(audio[first:last], rate, fps, first, contacts)
-        reports.append(dict(id=slot["id"], **report))
+        reports.append(dict(id=slot["id"], interpolated=inferred, **report))
     receipt = folder / "steps.json"
     write(receipt, reports)
     if not any(r["status"] == "adjusted" for r in reports):
@@ -177,7 +258,7 @@ def sync(stage, src, native, slots, fps, stream, lines):
     ]
     result = stage(
         "steps",
-        [digest(src), digest(native), slots, 1],
+        [digest(src), digest(native), slots, 2],
         lambda folder: process(folder, src, native, slots, fps, stream),
     )
     return (native if result.suffix == ".json" else result), read(

@@ -118,12 +118,8 @@ def candidates(values, fps):
             yield i + max(1, int(stop[0])), side
 
 
-def contacts(path, start, end, fps):
+def anchors(values, fps):
     """Keep only regular runs with alternating support."""
-    fields = np.array(list(motion(path, start, end)))
-    if not len(fields) or len(fields) != end - start - 1:
-        return []
-    values = np.array(list(signals(fields, round(0.24 * fps))))
     events = list(candidates(values, fps))
     found = set()
     for (a, first), (b, middle), (c, last) in zip(events, events[1:], events[2:]):
@@ -133,4 +129,66 @@ def contacts(path, start, end, fps):
             and abs(c - 2 * b + a) <= 0.25 * (b - a)
         ):
             found.update([a, b, c])
-    return sorted(start + i for i in found)
+    return sorted(found)
+
+
+def weak_contact(values, expected, period):
+    """Look for a body reversal and a slowing foot near one predicted beat."""
+    radius = max(1, round(period / 4))
+    center = round(expected)
+    bob = values[:, 0]
+    for i in sorted(
+        range(center - radius, center + radius + 1),
+        key=lambda frame: abs(frame - expected),
+    ):
+        if not (bob[i - 1] > 0 >= bob[i]):
+            continue
+        swing = values[i - round(period * 0.8) : i]
+        if not np.isfinite(swing).all() or swing[:, 0].max() < 0.2:
+            continue
+        peaks = swing[:, 1:].max(axis=0)
+        side = int(peaks.argmax())
+        if peaks[side] < max(0.65, 1.1 * peaks[1 - side]):
+            continue
+        if np.any(values[i - 1 : i + radius, side + 1] < 0.55 * peaks[side]):
+            return i
+
+
+def interpolate(values, found):
+    """Bridge only a fully supported gap between runs of similar cadence."""
+    for i in range(2, len(found) - 3):
+        a, b = found[i : i + 2]
+        intervals = np.diff(found[i - 2 : i + 4])
+        neighbors = intervals[[0, 1, 3, 4]]
+        period = np.median(neighbors)
+        if np.max(abs(neighbors - period)) > 0.25 * period:
+            continue
+        if not np.isfinite(values[a:b]).all():
+            continue
+        # A change of support can be ambiguous. Check both nearby beat counts.
+        for count in sorted(range(2, 8), key=lambda n: abs((b - a) / n - period)):
+            step = (b - a) / count
+            if abs(step - period) > 0.2 * period:
+                continue
+            gap = [weak_contact(values, a + j * step, step) for j in range(1, count)]
+            if (
+                None not in gap
+                and np.max(abs(np.diff([a, *gap, b]) - step)) <= 0.3 * step
+            ):
+                yield from gap
+                break
+
+
+def detect(path, start, end, fps):
+    """Return all contacts and the subset inferred between reliable runs."""
+    fields = np.array(list(motion(path, start, end)))
+    if not len(fields) or len(fields) != end - start - 1:
+        return [], []
+    values = np.array(list(signals(fields, round(0.24 * fps))))
+    found = anchors(values, fps)
+    inferred = list(interpolate(values, found))
+    return sorted(start + i for i in found + inferred), [start + i for i in inferred]
+
+
+def contacts(path, start, end, fps):
+    return detect(path, start, end, fps)[0]

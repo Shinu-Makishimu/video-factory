@@ -26,12 +26,12 @@ def walker(i):
     return frame
 
 
-def clip(path, moving=True):
+def clip(path, stop=7 * STRIDE):
     writer = cv2.VideoWriter(
         str(path), cv2.VideoWriter_fourcc(*"MJPG"), FPS, (320, 200)
     )
     for i in range(7 * STRIDE):
-        writer.write(walker(i if moving else 0))
+        writer.write(walker(min(i, stop)))
     writer.release()
     return path
 
@@ -55,8 +55,50 @@ def test_walker(tmp_path):
     assert max(abs(a - b) for a, b in zip(found, EXPECTED)) <= 2
 
 
+def test_walk_to_stop(tmp_path):
+    stop = 5 * STRIDE
+    path = clip(tmp_path / "stop.avi", stop=stop)
+    found, inferred = gait.detect(path, 0, 7 * STRIDE, FPS)
+    assert len(found) >= 3 and found[-1] <= stop + 2
+    assert not inferred
+    audio = clicks([f + 4 for f in found])
+    result, report = footsteps.align(audio, RATE, FPS, 0, found)
+    assert report["status"] == "adjusted"
+    assert report["onsets_after"][-1] <= stop + 2
+    cut = (stop + STRIDE) * RATE // FPS
+    assert np.array_equal(result[cut:], audio[cut:])
+
+
+def test_blurred_walk_and_pause(tmp_path):
+    end = 14 * STRIDE
+    for pause in (False, True):
+        path = tmp_path / f"walk-{pause}.avi"
+        writer = cv2.VideoWriter(
+            str(path), cv2.VideoWriter_fourcc(*"MJPG"), FPS, (320, 200)
+        )
+        for i in range(end):
+            frame = walker(i)
+            if 4 * STRIDE + 4 < i < 9 * STRIDE - 4:
+                frame = (
+                    walker(5 * STRIDE)
+                    if pause
+                    else cv2.GaussianBlur(frame, (21, 21), 6)
+                )
+            writer.write(frame)
+        writer.release()
+        found, inferred = gait.detect(path, 0, end, FPS)
+        assert found[0] <= STRIDE + 2 and found[-1] >= end - STRIDE - 2
+        if pause:
+            assert not inferred
+            assert not any(5 * STRIDE <= i <= 8 * STRIDE for i in found)
+        else:
+            assert inferred and set(inferred) <= set(found)
+            assert len(found) == 13
+            assert all(abs(i - n * STRIDE) <= 2 for n, i in enumerate(found, 1))
+
+
 def test_uncertain_and_aligned(tmp_path):
-    path = clip(tmp_path / "still.avi", False)
+    path = clip(tmp_path / "still.avi", stop=0)
     assert not gait.contacts(path, 0, 7 * STRIDE, FPS)
     for frames, contacts, status in [
         (EXPECTED, [], "uncertain_contacts"),
@@ -76,6 +118,27 @@ def test_repeat_and_fades():
     assert report["offsets_after"] == [0] * len(EXPECTED)
     assert result.shape == audio.shape
     assert np.max(np.abs(np.diff(result, axis=0))) < 0.02
+    peaks = [result[i * RATE // FPS : i * RATE // FPS + 300].max() for i in EXPECTED]
+    assert np.ptp(peaks) > 0.01
+
+
+def test_surplus_impacts_and_protected_edges():
+    contacts = EXPECTED[1:-1]
+    audio = clicks([4, 25, 32, 41, 50, 57, 66, 74, 94])
+    result, report = footsteps.align(audio, RATE, FPS, 0, contacts)
+    assert report["status"] == "adjusted"
+    assert report["onsets_after"] == [4, *contacts, 94]
+    assert np.array_equal(result[: 21 * RATE // FPS], audio[: 21 * RATE // FPS])
+    assert np.array_equal(result[78 * RATE // FPS :], audio[78 * RATE // FPS :])
+
+
+def test_failed_check_returns_original(monkeypatch):
+    audio = clicks([EXPECTED[0] + 5])
+    monkeypatch.setattr(footsteps, "relocate", lambda *args: np.zeros_like(audio))
+    result, report = footsteps.align(audio, RATE, FPS, 0, EXPECTED)
+    assert result is audio
+    assert report["status"] == "unsafe_edit"
+    assert report["onsets_after"] == report["onsets"]
 
 
 def test_native_stage(tmp_path):
