@@ -417,3 +417,26 @@ def test_choice_and_old_receipts(tmp_path, monkeypatch, drafts, winner, tries):
     assert sound.choose(*args) == result
     assert listen.call_count == count
     provider.generate.assert_not_called()
+
+
+def test_bad_kept_sound_does_not_ask_for_new_pictures(doc, tmp_path, monkeypatch):
+    doc["scenes"][0]["checks"] = [{"ask": "Visible?", "is": True}]
+    doc["generation"]["draft_limit"] = 1
+    build(tmp_path, doc)
+    fake = Fake()
+    heard = dict(
+        grade(False),
+        changes=[dict(kind="insert", expected=[], heard=["more"])],
+        extra=[[0.2, 1.0, "more"]],
+        transcript_exact=True,
+    )
+    monkeypatch.setattr(speech, "inspect", Mock(return_value=heard))
+    monkeypatch.setattr(speech, "clean", Mock(return_value=None))
+    monkeypatch.setattr(semantic, "inspect", Mock(return_value=grade(True)))
+    monkeypatch.setattr(
+        continuity, "assess", lambda *args: (dict(blocked=False, incidents=[]), None)
+    )
+    generation.execute(
+        "scene.json", provider=fake, continuity_policy="strict", retries=2
+    )
+    assert [s["audio_prompt_type"] for s in fake.calls] == ["AB", "AS"]

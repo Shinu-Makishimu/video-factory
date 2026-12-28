@@ -326,6 +326,30 @@ def checked(cache, name, key, src, config, cfg, report, **spec):
         report["seconds"] = round(time.monotonic() - start, 3)
 
 
+def stillness(audio, rate):
+    """Make room tone out of the quietest moments when a take never pauses."""
+    size = rate // 50
+    count = len(audio) // size
+    if count < 5:
+        return None
+    frames = audio[: count * size].reshape(count, size, -1)
+    level = np.sqrt((frames**2).mean(axis=(1, 2)))
+    calm = np.argsort(level)[:5]
+    shape = np.abs(np.fft.rfft(frames[calm], axis=1)).mean(axis=0)
+    length = rate
+    bins = np.fft.rfftfreq(length) * size
+    noise = np.random.default_rng(0)
+    tone = np.empty((length, audio.shape[1]), np.float32)
+    for channel in range(audio.shape[1]):
+        bands = np.interp(bins, np.arange(len(shape)), shape[:, channel])
+        phase = np.exp(2j * np.pi * noise.random(len(bands)))
+        tone[:, channel] = np.fft.irfft(bands * phase, length)
+    # Between two words the voice still rings: stay well below a whisper.
+    # A take may open with digital zero, and a real room is never that silent.
+    wanted = min(max(float(level[calm].mean()), 0.0007), 0.003)
+    return tone * (wanted / max(float(tone.std()), 1e-9))
+
+
 def hush(audio, spans, remove, rate=48000):
     """Lay the take's own room tone over removed speech."""
     seconds = len(audio) / rate
@@ -340,9 +364,12 @@ def hush(audio, spans, remove, rate=48000):
             round((a[1] + 0.08) * rate), round((b[0] - 0.08) * rate) - size, step
         )
     ]
-    if not pieces:
-        return None
-    tone = min(pieces, key=lambda piece: np.abs(piece).max())
+    if pieces:
+        tone = min(pieces, key=lambda piece: np.abs(piece).max())
+    else:
+        tone = stillness(audio, rate)
+        if tone is None:
+            return None
     # Played there and back again, the loop has no seam.
     loop = np.concatenate([tone, tone[::-1]])
     fade = rate // 20

@@ -11,7 +11,7 @@ from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
 from video_factory.qa import hybrid, speech
 from video_factory.storage import digest, environment, read, write
 
-VERSION = 3
+VERSION = 4
 RATE = 48000
 # The model ends its sound on a whole audio block, a little after the last picture.
 TAIL = 0.2

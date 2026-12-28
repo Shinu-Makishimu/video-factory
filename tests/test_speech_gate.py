@@ -236,7 +236,9 @@ def test_removed_speech_becomes_room_tone():
     assert np.abs(result[1700:]).max() < 0.06
     assert result[2500:3000].std() > 0.005
     crowded = [[0.0, 2.0], [2.2, 4.0]]
-    assert speech.hush(voice, crowded, [crowded[1]], rate) is None
+    result = speech.hush(voice, crowded, [crowded[1]], rate)
+    assert (result[:2080] == voice[:2080]).all()
+    assert 0 < np.abs(result[2200:]).max() < 0.02
 
 
 @pytest.mark.parametrize("found", [True, False])

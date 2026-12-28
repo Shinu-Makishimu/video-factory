@@ -482,6 +482,15 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 selected = src, entry, tail
         if not unit["request"]:
             break
+        spoken = reports.get("speech", {})
+        if (
+            review
+            and kept(entry)
+            and spoken.get("soundtrack", {}).get("passed")
+            and review["failed_must"] == spoken.get("failed_must")
+        ):
+            # Every take gets this very recording, so a new picture cannot help.
+            break
         # Cutting the surplus words is much cheaper than another take.
         if not babbles:
             continue
