@@ -119,6 +119,10 @@ def compile_clips(scene, assets, g):
     window = g.get("window_frames", MAX_WINDOW)
     validate_window(window, g["window_overlap"])
     scene = dict(scene, actions=[dict(a) for a in scene["actions"]])
+    if scene.get("speech_direction") and any(
+        "action_id" not in line for line in scene.get("dialogue", [])
+    ):
+        raise ValueError("speech_direction requires action_id on every line")
     needed = total + int(continued)
     windows = list(
         speech_windows(

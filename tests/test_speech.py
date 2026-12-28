@@ -1,4 +1,9 @@
-from video_factory.qa.speech import compare
+from video_factory.qa.speech import compare, words
+
+
+def test_apostrophes_and_question_boundary():
+    assert words("don\u2019t") == words("don't") == words("dont")
+    assert words("Ready?Go") == ["ready", "go"]
 
 
 def test_transcript():
@@ -48,6 +53,11 @@ def test_audit(tmp_path, monkeypatch):
     write(root / "status.json", dict(status="completed", final="video.mp4"))
     assert not speech.audit(root.name, tmp_path)["needs_review"]
     assert model.WhisperModel.call_args.kwargs["local_files_only"]
+    write(source, dict(scenes=[dict(id="cut", finish=dict(source="master.mov"))]))
+    write(root / "plan.json", dict(source=str(source), scenario_sha256=digest(source)))
+    report = speech.audit(root.name, tmp_path)["reports"][0]
+    assert report["transcript"] == "Hello"
+    assert report["needs_review"] and report["reason"] == "unknown_script"
     write(source, {})
     with pytest.raises(ValueError, match="changed"):
         speech.audit(root.name, tmp_path)

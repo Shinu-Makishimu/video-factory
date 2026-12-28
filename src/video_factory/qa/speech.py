@@ -5,11 +5,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from video_factory.planner import dialogue_slots
+from video_factory.qa.speech_chain import words
 from video_factory.storage import digest, environment, read
-
-
-def words(text):
-    return re.findall(r"[^\W_]+", text.casefold().replace("?", "").replace("'", ""))
 
 
 def compare(scene, transcript):
@@ -75,8 +72,6 @@ def audit(run_id, model, language=None):
     outputs = {s["id"]: s["final"] for s in state.get("scenes", [])}
     reports = []
     for scene in scenes:
-        if "actions" not in scene:
-            continue
         if any(
             "file" in t and "text" not in t
             for t in scene.get("finish", {}).get("dialogue", [])
@@ -92,9 +87,22 @@ def audit(run_id, model, language=None):
         segments, _ = recognizer.transcribe(
             media, language=language, condition_on_previous_text=False
         )
-        reports.append(compare(scene, " ".join(s.text.strip() for s in segments)))
+        transcript = " ".join(s.text.strip() for s in segments)
+        if "actions" not in scene and not scene.get("dialogue"):
+            reports.append(
+                dict(
+                    scene=scene["id"],
+                    script=[],
+                    transcript=transcript,
+                    changes=[],
+                    needs_review=True,
+                    reason="unknown_script",
+                )
+            )
+        else:
+            reports.append(compare(scene, transcript))
     if not reports:
-        raise ValueError("No generated scenes to review")
+        raise ValueError("No scenes to review")
     return dict(
         run_id=run_id,
         model=str(model),

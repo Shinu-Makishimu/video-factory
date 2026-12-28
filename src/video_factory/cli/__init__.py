@@ -101,12 +101,20 @@ def main(argv=None):
         p = subs.add_parser(name)
         p.add_argument("scenario", type=Path, nargs="?" if name == "doctor" else None)
         if name == "render":
+            p.add_argument("--hybrid", type=Path, metavar="CONFIG")
             p.add_argument("--fresh", action="store_true")
             p.add_argument("--continuity", choices=["report", "strict"])
             p.add_argument("--retries", type=int, default=1)
             p.add_argument("--temporal", choices=["report", "preview"])
         if name == "migrate":
             p.add_argument("target", type=Path)
+    hybrid_parser = subs.add_parser("hybrid")
+    hybrid_parser.add_argument("run_id")
+    hybrid_parser.add_argument("--config", type=Path, required=True)
+    hybrid_parser.add_argument("--report-only", action="store_true")
+    export_parser = subs.add_parser("export-aac")
+    export_parser.add_argument("source",type=Path)
+    export_parser.add_argument("output",type=Path)
     audit_parser = subs.add_parser("audit-speech")
     audit_parser.add_argument("run_id")
     audit_parser.add_argument("--model", type=Path, required=True)
@@ -148,6 +156,14 @@ def main(argv=None):
             from video_factory.qa.continuity import audit
 
             result = audit(args.run_id, args.output_dir)
+        elif cmd == "export-aac":
+            from video_factory.qa.hybrid import export_aac
+
+            result=export_aac(args.source,args.output)
+        elif cmd == "hybrid":
+            from video_factory.qa.hybrid import hybrid
+
+            result = hybrid(args.run_id, args.config, args.report_only)
         elif cmd == "audit-speech":
             from video_factory.qa.speech import audit
 
@@ -176,6 +192,10 @@ def main(argv=None):
 
             result = repair(args.run_id, args.policy, args.budget, args.limit)
         elif cmd == "render":
+            if args.hybrid:
+                from video_factory.qa.hybrid import preflight
+
+                preflight(args.hybrid, args.scenario)
             result = execute(
                 args.scenario,
                 fresh=args.fresh,
@@ -194,6 +214,10 @@ def main(argv=None):
         if isinstance(result, dict) and result.get("status") == "blocked":
             print(json.dumps(result, indent=2))
             return 2
+        if getattr(args, "hybrid", None):
+            from video_factory.qa.hybrid import hybrid
+
+            result["hybrid"] = hybrid(result["run_id"], args.hybrid)
         if getattr(args, "temporal", None):
             from video_factory.postprocessing.temporal import repair
 

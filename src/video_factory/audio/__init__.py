@@ -1,3 +1,17 @@
+QWEN_LANGUAGES = dict(
+    en="english",
+    ru="russian",
+    zh="chinese",
+    ja="japanese",
+    ko="korean",
+    de="german",
+    fr="french",
+    pt="portuguese",
+    es="spanish",
+    it="italian",
+)
+
+
 def tts(v, line):
     ref = v.get("reference_audio")
     if v["provider"] == "vieneu":
@@ -6,19 +20,7 @@ def tts(v, line):
         if bool(ref) == bool(v.get("voice")):
             raise ValueError("Choose one voice or reference")
         return dict(v, text=line["text"])
-    if v["language"] not in [
-        "auto",
-        "chinese",
-        "english",
-        "japanese",
-        "korean",
-        "german",
-        "french",
-        "russian",
-        "portuguese",
-        "spanish",
-        "italian",
-    ]:
+    if v["language"] != "auto" and v["language"] not in QWEN_LANGUAGES.values():
         raise ValueError("Unsupported Qwen3 language")
     s = dict(
         model_type=v["provider"],
