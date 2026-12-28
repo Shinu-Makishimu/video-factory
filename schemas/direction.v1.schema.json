@@ -397,6 +397,7 @@
               }
             ]
           },
+          "allow_unscripted": { "type": "boolean" },
           "beats": {
             "type": "array",
             "minItems": 1,

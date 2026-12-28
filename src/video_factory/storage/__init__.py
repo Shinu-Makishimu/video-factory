@@ -85,6 +85,8 @@ def environment():
         "wan",
         "python",
         "weights",
+        "speech_model",
+        "speech_packages",
         "voice_home",
         "voice_python",
         "font",

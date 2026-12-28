@@ -1,15 +1,21 @@
-"""Advisory transcription against the immutable script for a completed run."""
+"""Native take checks and advisory transcription of completed runs."""
 
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from video_factory.planner import dialogue_slots
-from video_factory.qa.speech_chain import words
+from video_factory.qa import hybrid
+from video_factory.qa.speech_chain import normalize, reactions, words
 from video_factory.storage import digest, environment, read
 
 
 def compare(scene, transcript):
+    return comparison(scene, transcript, words)[0]
+
+
+def comparison(scene, transcript, tokenize):
     lines = scene.get("dialogue", [])
     slots = list(dialogue_slots(scene))
     script = (
@@ -20,15 +26,17 @@ def compare(scene, transcript):
     expected = []
     owners = []
     for i, line in enumerate(script):
-        tokens = words(line["text"])
+        tokens = tokenize(line["text"])
         expected.extend(tokens)
         owners.extend([i] * len(tokens))
-    observed = words(transcript)
+    observed = tokenize(transcript)
     changes = []
+    matched = set()
     for op, i, j, k, stop in SequenceMatcher(
         None, expected, observed, autojunk=False
     ).get_opcodes():
         if op == "equal":
+            matched.update(owners[i:j])
             continue
         indices = owners[i:j] if i < j else owners[max(0, i - 1) : i + 1]
         changes.append(
@@ -39,13 +47,132 @@ def compare(scene, transcript):
                 lines=sorted(set(indices)),
             )
         )
-    return dict(
-        scene=scene["id"],
-        script=script,
-        transcript=transcript,
-        changes=changes,
-        needs_review=bool(changes),
+    return (
+        dict(
+            scene=scene["id"],
+            script=script,
+            transcript=transcript,
+            changes=changes,
+            needs_review=bool(changes),
+        ),
+        len(expected),
+        len(matched),
     )
+
+
+def windows(unit):
+    """Listen across pauses, splitting only for language changes or Whisper's limit."""
+    lines = unit.get("dialogue", [])
+    timed = list(dialogue_slots(unit))
+    languages = {line["language"] for line in lines}
+    language = next(iter(languages)) if len(languages) == 1 else ""
+    changes = []
+    if timed and len(timed) == len(lines):
+        language = timed[0][0]["language"]
+        changes = [(start, line["language"]) for line, start, _ in timed[1:]]
+    start = 0
+    for end, following in [*changes, (unit["duration_seconds"], None)]:
+        if following == language:
+            continue
+        while start < end:
+            stop = min(start + 30, end)
+            yield dict(scene=unit["id"], start=start, end=stop, language=language)
+            start = stop
+        language = following
+
+
+def characters(text):
+    # Unsegmented scripts can pack a sentence into one regex word. Keep
+    # combining marks with their base letters even across word boundaries.
+    result = []
+    for char in normalize(text):
+        if unicodedata.category(char).startswith("M") and result:
+            result[-1] += char
+        elif char.isalnum():
+            result.append(char)
+    return result
+
+
+def grade(unit, rows):
+    heard = []
+    for row in rows:
+        if row["spans"] and row["no_speech"] < 0.45 and row["logprob"] > -1:
+            heard.append(row["heard"])
+    transcript = " ".join(heard).strip()
+    extra = unit["speech_check"] == "allow_extra"
+    lines = unit.get("dialogue", [])
+    tokenize = (
+        characters
+        if any(
+            unicodedata.category(c) in ("Lo", "Mn", "Mc")
+            for line in lines
+            for c in line["text"]
+        )
+        else words
+    )
+    if len(list(dialogue_slots(unit))) != len(lines):
+        unit = dict(unit, actions=[])
+    result, size, matched = comparison(unit, transcript, tokenize)
+    if not lines:
+        failed = not extra and bool(set(words(transcript)) - reactions())
+    else:
+        missing = [w for c in result["changes"] for w in c["expected"]]
+        added = [w for c in result["changes"] for w in c["heard"]]
+        insertions = sum(
+            max(0, len(c["heard"]) - len(c["expected"])) for c in result["changes"]
+        )
+        # A moved word is not a recognition substitution. Never lose a whole line.
+        failed = (
+            matched != len(lines)
+            or bool(set(missing) & set(added))
+            or len(missing) > size // 4
+            or (not extra and insertions > 1)
+        )
+    return dict(result, needs_review=failed, passed=not failed, observations=rows)
+
+
+def inspect(src, unit, config, cache):
+    report = dict(
+        device="cpu",
+        device_reason="WanGP may retain GPU memory between takes",
+        failed_prefer=0,
+    )
+    try:
+        if not config.get("speech_model") or not config.get("python"):
+            raise ValueError("Configure speech_model and worker python")
+        model = Path(config["speech_model"])
+        if model.is_dir():
+            model /= "model.safetensors"
+        cfg = dict(model=str(model), python=str(config["python"]), device="cpu")
+        if config.get("speech_packages"):
+            cfg["packages"] = str(config["speech_packages"])
+        slots = list(windows(unit))
+
+        def make(folder):
+            output = folder / "observations.json"
+            hybrid.worker(folder, "speech", cfg, src, output, slots=slots, gate=True)
+            rows = read(output)
+            if not isinstance(rows, list) or len(rows) != len(slots):
+                raise ValueError("Incomplete speech observations")
+            for row in rows:
+                if not isinstance(row["spans"], list) or not isinstance(
+                    row["heard"], str
+                ):
+                    raise ValueError("Invalid speech observation")
+                if row["spans"] and not (
+                    0 <= row["no_speech"] <= 1 and -float("inf") < row["logprob"] <= 0
+                ):
+                    raise ValueError("Invalid speech evidence")
+            return output
+
+        stat = model.stat()
+        key = [digest(src), slots, cfg, stat.st_size, stat.st_mtime_ns, 1]
+        result = grade(unit, read(cache.stage("speech", key, make)))
+        return dict(
+            report, **result, failed_must=int(not result["passed"]), unavailable=None
+        )
+    except Exception as exc:
+        return dict(report, failed_must=0, unavailable=str(exc) or type(exc).__name__)
 
 
 def audit(run_id, model, language=None):

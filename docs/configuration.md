@@ -22,6 +22,41 @@ Set `characters.<id>.voice_reference` to a WAV or MP3 path relative to the scena
 
 Each clip uses up to three referenced speakers in order of first native `dialogue` line. Provide at least as many general scene `references` as voices. Start and end pictures do not count. Above 15 seconds combined, WanGP caps each sample at an equal share of 15 seconds. H3 uses the sample for timbre and generates the scripted words.
 
+## Native speech checks
+
+Set `speech_model` and `python` alongside `vision_model` in the trusted
+`factory.local.json`. See [the example](../configs/environment.example.json).
+Paths resolve relative to that file. Use a local multilingual Whisper `.pt`,
+large-v3 `model.safetensors` or the directory containing that file.
+The worker Python needs openai-whisper, PyTorch, NumPy, silero-vad and
+safetensors for those weights. FFmpeg must be on PATH. Optional
+`speech_packages` adds a local package directory to the worker import path.
+Recognition runs offline on CPU because WanGP may keep GPU memory allocated
+between takes. Silent windows skip Whisper inference.
+
+Add `"speech_check": "script"` to a generated v4 H3 scene to check the native
+master before mixing. Omit the field to skip recognition. Without dialogue,
+recognisable words fail the take. With dialogue, the check compares the ordered
+words across the shot, tolerating one missing or substituted token per four
+scripted tokens and a small insertion. Reordered words and missing lines fail.
+Use `"speech_check": "allow_extra"` for background voices. Scripted words
+are still required. Supply Whisper language names or codes in each line's
+`language`. Bind multilingual lines with `action_id` to locate language changes.
+Without a single language or timed changes the worker detects the language.
+
+The `speech` report includes the transcript, differences, voice intervals,
+recognition evidence and device choice. Only voice activity with no-speech
+probability below 0.45 and average log probability above -1 counts. Laughter
+and effects can still be misheard, and quiet words can be missed. Speaker
+identity and exact delivery time are unchecked. The cache reuses recognition
+for the same master content, listening windows and worker settings and compares
+against the current script on every check.
+
+Each failure counts as one [mandatory check](semantic-checks.md) for strict
+retakes and best-take ranking. Report mode only warns. Missing configuration,
+unreadable audio and worker failures produce an unavailable warning and stop
+retakes without a pass.
+
 ## Sound and export
 
 - Scene `dialogue` contains `speaker`, `language`, `text` and optional `emotion`. The speaker names a character. H3 receives prompt direction for native speech and mouth movement. It has no separate speech-alignment guarantee. `native_audio` controls the audio requirement and default mix. Disabling it does not prevent H3 from synthesizing sound.
