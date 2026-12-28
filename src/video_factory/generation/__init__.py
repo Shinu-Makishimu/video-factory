@@ -313,7 +313,9 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             continue
         entry["continuity"] = report
         technical = (
-            continuity.eligible(original, entry) if attempt else not report["blocked"]
+            continuity.eligible(original, entry, bool(unit.get("speech_check")))
+            if attempt
+            else not report["blocked"]
         )
         review = check_scene(src, unit, entry, cache) if needs_checks(unit) else None
         if review and review["failed_must"]:

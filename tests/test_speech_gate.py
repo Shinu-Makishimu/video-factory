@@ -55,6 +55,8 @@ def test_a_hum_cannot_reject_a_take(heard):
     [
         ("One, TWO three four!", True),
         ("one too three four", True),
+        ("one two uh three four", True),
+        ("one two renettal three four", False),
         ("two one three four", False),
         ("one two three four five six", False),
         ("one two", False),

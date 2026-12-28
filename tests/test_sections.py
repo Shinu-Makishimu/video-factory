@@ -34,7 +34,8 @@ def test_every_picture_voice_and_line_is_named_once():
     assert "<Subject 2> is from <Picture 4>: prop - " in text
     assert "radio is heard but never visible" in text
     assert text.count("<d>[English] Good morning.</d>") == 1
-    assert "identity from <Audio 1>, (S1) <d>" in text
+    assert "identity from <Audio 1>, " in text
+    assert "says exactly, <d>[English] Good morning.</d>" in text
     assert "only if the design has a mouth" in " ".join(text.split())
 
 
@@ -46,7 +47,7 @@ def test_silent_and_unseen_takes_ask_for_no_mouth():
     unseen = scene()
     unseen["actions"][0]["_speech"]["speaker"] = "radio"
     text = compose(unseen, bindings(unseen), {})
-    assert "radio says in a natural voice, (S1) <d>" in text
+    assert "radio (S1), natural, says exactly, <d>" in text
     assert "mouth" not in text
 
 

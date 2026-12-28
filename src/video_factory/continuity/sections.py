@@ -96,7 +96,10 @@ def compose(scene, ordered, voices):
             "design has a mouth."
         )
     if lines:
-        body.append("Only the quoted words are spoken, each line once.")
+        body.append(
+            "Only the quoted words are spoken, each line once, with no extra "
+            "words before, between or after the lines."
+        )
     elif scene.get("speech_direction"):
         body.append("Nobody speaks.")
     states = dict(scene.get("props", {}))
@@ -121,13 +124,13 @@ def compose(scene, ordered, voices):
                 speakers.append(name)
             number = speakers.index(name) + 1
             voice = (
-                f", using the voice identity from <Audio {number}>"
+                f" using the voice identity from <Audio {number}>"
                 if name in voices
                 else ""
             )
             body.append(
-                f"{subjects.get(name, name)} says in a {line.get('emotion', 'natural')} "
-                f"voice{voice}, (S{number}) <d>[{line['language']}] {line['text']}</d>"
+                f"{subjects.get(name, name)} (S{number}){voice}, "
+                f"{line.get('emotion', 'natural')}, says exactly, <d>[{line['language']}] {line['text']}</d>"
             )
         elapsed = end
     # Whatever follows the last line may be read aloud: keep it short and visual.
@@ -135,7 +138,10 @@ def compose(scene, ordered, voices):
         body.append(f"Then {subjects.get(name, name)} falls silent.")
     voiced = ""
     if lines:
-        voiced = ", and the synchronized spoken lines"
+        voiced = (
+            ". Clean synchronized speech in the quoted lines only, plain location "
+            "sound in every pause, no other voices"
+        )
     elif scene.get("speech_direction"):
         voiced = ", no voices"
     tags = ["reference generation"] + (["audio reference"] if voices else [])
@@ -151,7 +157,13 @@ def compose(scene, ordered, voices):
             "summary:",
             f"[{' + '.join(tags)}] One continuous {seconds:.1f}-second shot"
             + (" that starts from <Picture 1>" if started else "")
-            + (" and ends on <Picture 2>." if "ending_frame" in scene else "."),
+            + (" and ends on <Picture 2>." if "ending_frame" in scene else ".")
+            + (
+                " The dialogue is complete as quoted, with no extra words before or "
+                "after it."
+                if lines
+                else ""
+            ),
             "retention_analysis:",
             *(retention or ["N/A"]),
             "detailed_description:",

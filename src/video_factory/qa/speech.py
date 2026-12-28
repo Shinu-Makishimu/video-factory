@@ -128,12 +128,19 @@ def grade(unit, rows):
         insertions = sum(
             max(0, len(c["heard"]) - len(c["expected"])) for c in result["changes"]
         )
+        # Recognizers add short words by themselves, but not whole invented ones.
+        invented = any(
+            len(w) > 3 and w not in reactions()
+            for c in result["changes"]
+            if c["kind"] == "insert"
+            for w in c["heard"]
+        )
         # A moved word is not a recognition substitution. Never lose a whole line.
         failed = (
             matched != len(lines)
             or bool(set(missing) & set(added))
             or len(missing) > size // 4
-            or (not extra and insertions > 1)
+            or (not extra and (invented or insertions > 1))
         )
     return dict(
         result,
