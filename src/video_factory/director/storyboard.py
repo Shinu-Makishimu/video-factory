@@ -2,14 +2,16 @@
 
 import uuid
 
+import cv2
 from PIL import Image, ImageOps
 
+from video_factory.images import read_image
 from video_factory.postprocessing import fingerprint
-from video_factory.qa import semantic
+from video_factory.qa import segment, semantic
 from video_factory.storage import digest, read, write
 
 from .overlays import composite
-from .restore import RESTORE_VERSION, restore
+from .restore import RESTORE_VERSION, coverage, restore
 from .sheet import sheet
 
 STEP = 7919
@@ -103,11 +105,26 @@ def draw(provider, order, size, seed, takes, folder, config):
             prompt=order["prompt"],
         )
         path = provider.submit("image", request, dest, None)
+        details = {}
         if order["base"] and not order.get("whole"):
             # Repeated edits sharpen the whole picture. Keep the set itself exact.
-            edited, path = path, dest / f"restored-{RESTORE_VERSION}.png"
+            figure = None
+            suffix = ""
+            if config.get("segment_model") and order.get("phrases"):
+                mask, key = segment.mask(dest, path, order["phrases"], config)
+                figure = read_image(mask, cv2.IMREAD_GRAYSCALE)
+                if figure is None:
+                    raise ValueError(f"Cannot read mask {mask}")
+                details["mask"] = str(mask)
+                if reason := coverage(figure / 255):
+                    details["fallback"] = reason
+                suffix = "-" + key
+            edited, path = path, dest / f"restored-{RESTORE_VERSION}{suffix}.png"
             if not path.exists():
-                restore(order["refs"][0], edited, path)
+                if figure is None:
+                    restore(order["refs"][0], edited, path)
+                else:
+                    restore(order["refs"][0], edited, path, figure)
         key = fingerprint([digest(path), *policy])
         receipt = dest / f"check-{key[:16]}.json"
         if receipt.exists():
@@ -116,7 +133,13 @@ def draw(provider, order, size, seed, takes, folder, config):
             answers, unavailable = grade(path, order["check"], config, identities)
             if unavailable is None:
                 write(receipt, answers)
-        row = dict(path=str(path), take=take, answers=answers, failed=failures(answers))
+        row = dict(
+            path=str(path),
+            take=take,
+            answers=answers,
+            failed=failures(answers),
+            **details,
+        )
         if best is None or (not unavailable and row["failed"] < best["failed"]):
             best = row
         if unavailable or not any(row["failed"]):

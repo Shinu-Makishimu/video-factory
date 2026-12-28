@@ -46,7 +46,7 @@ def anchored(cache, frame, background):
 
     def make(folder):
         target = folder / "anchored.png"
-        if restore(background, frame, target, FILMED) is None:
+        if restore(background, frame, target, redrawn_above=FILMED) is None:
             # The set itself has changed. The filmed frame is the better start.
             shutil.copyfile(frame, target)
         return target

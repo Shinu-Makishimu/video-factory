@@ -141,6 +141,14 @@ video-factory direct examples/direction.json --until storyboard
 
 `start.from` и `end.from` берут за основу другой кадр, например `"from": "pour.end"`.
 
+### Как сохранить фон
+
+В `factory.local.json` укажите `python` из WanGP и путь `segment_model` к `WanGP/ckpts/sam3/sam3.1_multiplex_bf16.safetensors`. Словарь лежит рядом с весами, код берётся из `WanGP/preprocessing/sam3`. Без настройки фон восстанавливается по разнице цветов.
+
+В записях `cast` и `props` можно добавить короткое название на английском, например `"noun": "teddy bear"`. SAM ищет только героев из явного списка `start.cast` или `end.cast` и предметы из `props` шота. Без `noun` для героя пробует `person`, `character`, `animal`, а для предмета берёт короткий `look` или имя. Без подсказок SAM не запускается.
+
+Путь к маске и причину возврата к разнице цветов смотрите в `storyboard.json`. Рядом с маской лежит `masks.json` с лучшей оценкой и долей кадра для каждого запроса. Смена `noun` сохраняет исходную правку. Для продолжения снятого видео SAM не запускается.
+
 ### Звуковые эффекты
 
 Добавьте в шот список `effects`. Обязательны только `file` и `at`.

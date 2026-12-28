@@ -91,6 +91,7 @@ def environment():
         "python",
         "weights",
         "speech_model",
+        "segment_model",
         "speech_packages",
         "voice_home",
         "voice_python",
