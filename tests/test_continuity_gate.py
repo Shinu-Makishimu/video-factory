@@ -1,11 +1,14 @@
+import cv2
 import numpy as np
 import pytest
 from PIL import Image
 
 from video_factory.generation import execute
+from video_factory.images import write_image
 from video_factory.postprocessing.media import ff
 from video_factory.qa.continuity import (
     alternative,
+    assess,
     audit,
     boundary,
     incidents,
@@ -281,3 +284,22 @@ def test_multipart_replay(tmp_path, monkeypatch):
     assert second["provider"]["strategy"] == "previous_frame"
     assert second["provider"]["opening"]["status"] == "unavailable"
     assert second["samples"][-1]["frame"] == 17
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_shot_must_open_on_its_picture(tmp_path, kept):
+    rng = np.random.default_rng(3)
+    wanted, other = (
+        cv2.resize(rng.integers(0, 255, (9, 16, 3), np.uint8), (320, 180))
+        for _ in range(2)
+    )
+    write_image(tmp_path / "start.png", wanted)
+    write_image(tmp_path / "seen.png", wanted if kept else other)
+    src = tmp_path / "shot.mp4"
+    ff(src, "-loop", "1", "-i", tmp_path / "seen.png", "-t", "0.5", "-r", "24")
+    write(tmp_path / "qa.json", dict(frames=12, fps=24, size=[320, 180]))
+    unit = dict(request=dict(settings=dict(image_start=str(tmp_path / "start.png"))))
+    report, _ = assess(unit, dict(qa=tmp_path / "qa.json"), src, None)
+    assert report["blocked"] is not kept
+    found = [r["check"] for r in report["incidents"]]
+    assert found == ([] if kept else ["opening_lost"])

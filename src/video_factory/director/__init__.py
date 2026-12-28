@@ -389,7 +389,9 @@ def scenario(doc, shots, keyframes, recordings=None):
             cast=cast,
             references=references,
             starting_frame={"strategy": "generated"},
-            environment=doc["places"][setup["place"]]["look"],
+            # Describing the whole place pulls a close shot away from its picture.
+            environment="the shot opens exactly on <Picture 1> and stays in its set "
+            "and framing. Show nothing of the place beyond that picture",
             visual_style=doc["style"],
             camera=setup["camera"],
             props=shot["before"],

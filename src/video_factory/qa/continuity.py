@@ -13,6 +13,8 @@ from video_factory.qa import edited
 from video_factory.qa.visual import corners
 from video_factory.storage import digest, environment, read
 
+OPENING = 0.6
+
 
 def delta(a, b):
     return float(np.abs(a.astype(float) - b).mean())
@@ -138,6 +140,20 @@ def boundary(before, after, threshold):
         )
 
 
+def opening(picture, frame):
+    """Correlate the layout of two pictures. 1 is the same picture, 0 is unrelated."""
+    a, b = (
+        cv2.GaussianBlur(
+            cv2.resize(x, (160, 90), interpolation=cv2.INTER_AREA), (0, 0), 1.5
+        )
+        for x in (picture, frame)
+    )
+    a, b = (x.astype(float) - x.mean(axis=(0, 1)) for x in (a, b))
+    energy = float(np.sqrt((a * a).sum() * (b * b).sum()))
+    # A flat picture has no layout to compare.
+    return float((a * b).sum()) / energy if energy > a.size else 1.0
+
+
 def assess(unit, result, src, prior, rate=None):
     """Use rate for the episode clock. Scene frames keep their own rate."""
     qa = read(result["qa"])
@@ -158,6 +174,20 @@ def assess(unit, result, src, prior, rate=None):
         )
         if finding:
             rows.append(finding)
+    start = (unit.get("request") or {}).get("settings", {}).get("image_start")
+    if start:
+        # The provider treats the picture as guidance and can leave it at once.
+        i = min(2, n - 1)
+        score = opening(read_image(start), next(frames(src, i, i + 1, 1))[1])
+        if score < OPENING:
+            rows.append(
+                dict(
+                    check="opening_lost",
+                    frames=[0, i + 1],
+                    peak=round(1 - score, 4),
+                    severity="blocking",
+                )
+            )
     enabled = bool(cfg.get("static") and cfg.get("environment_asset"))
     if enabled:
         rows.extend(sustained(frames(src, 0, n, 1), unit, fps))
