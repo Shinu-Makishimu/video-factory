@@ -290,14 +290,18 @@ def orders(doc, shots):
     return result
 
 
-def scenario(doc, shots, keyframes):
+def scenario(doc, shots, keyframes, recordings=None):
     """Build the v4 document from verified keyframe files."""
     width, height = SIZES[doc.get("format", "16:9")]
     assets = {}
     characters = {}
     people = {}
+    sounds = {}
     for shot in shots:
-        people.update(person(doc, shot["shot"], name) for name in shot["cast"])
+        for base in shot["cast"]:
+            name, item = person(doc, shot["shot"], base)
+            people[name] = item
+            sounds[name] = (recordings or {}).get(base)
     for name, item in people.items():
         files = pictures(item)
         for i, file in enumerate(files):
@@ -311,6 +315,8 @@ def scenario(doc, shots, keyframes):
                 else {}
             ),
         )
+        if sounds[name]:
+            characters[name]["voice_reference"] = sounds[name]
     for name, item in doc["props"].items():
         if "picture" in item:
             assets["prop-" + name] = item["picture"]

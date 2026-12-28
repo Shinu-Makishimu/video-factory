@@ -13,6 +13,7 @@ from video_factory.storage import environment, write
 
 from . import SIZES, load, orders, review, scenario
 from .storyboard import storyboard
+from .voices import voices
 
 STAGES = ("lint", "storyboard", "scenario", "film")
 MUSIC_MODEL = "ace_step_v1_5_turbo_lm_1_7b"
@@ -91,6 +92,8 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         / f"{slug(doc['title'])}-{fingerprint(str(Path(path).resolve()))[:8]}"
     )
     with exclusive(config.get("lock", root / "factory.lock")), render_server():
+        # The designer runs in its own process, so it goes before the WanGP server.
+        samples = voices(doc, root / "voices", config) if until != "storyboard" else {}
         frames, rows = storyboard(
             provider or WanGP(config),
             keyframes,
@@ -111,8 +114,14 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     )
     if until == "storyboard":
         return result
+    recordings = {}
+    for name, sample in samples.items():
+        local = folder / "voices" / (name + Path(sample).suffix.lower())
+        local.parent.mkdir(exist_ok=True)
+        shutil.copyfile(sample, local)
+        recordings[name] = "voices/" + local.name
     target = folder / "scenario.json"
-    write(target, scenario(doc, shots, frames))
+    write(target, scenario(doc, shots, frames, recordings))
     plan(target)
     result["scenario"] = str(target)
     if until == "scenario":

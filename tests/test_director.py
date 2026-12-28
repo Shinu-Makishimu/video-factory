@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -7,10 +8,12 @@ from PIL import Image
 from video_factory.configuration import check
 from video_factory.director import load, orders, review, scenario
 from video_factory.director import storyboard as board
+from video_factory.director import voices as casting
 from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
+from video_factory.postprocessing import media
 from video_factory.storage import DATA, write
 
 
@@ -264,6 +267,41 @@ def test_sheet_has_no_empty_columns(tmp_path):
     row = dict(label="кадр", path=tmp_path / "a.png", ok=None)
     with Image.open(sheet([row] * 2, tmp_path / "s.jpg", width=100)) as image:
         assert image.size == (206, 76)
+
+
+def test_voice_follows_every_look(doc):
+    doc["shots"][0]["wear"] = {"robot": "painted"}
+    doc["shots"][1]["beats"][0]["say"] = {"who": "robot", "text": "Empty again"}
+    loaded, shots, _ = compiled(doc)
+    media.ff(Path("robot.wav").resolve(), "-f", "lavfi", "-i", "sine=duration=3")
+    keys = frames(orders(loaded, shots))
+    v4 = scenario(loaded, shots, keys, {"robot": "robot.wav"})
+    assert v4["characters"]["robot"]["voice_reference"] == "robot.wav"
+    assert v4["characters"]["robot_painted"]["voice_reference"] == "robot.wav"
+    write("job.json", v4)
+    settings = [u["request"]["settings"] for u in plan("job.json")["units"]]
+    assert settings[0]["audio_guide"] == settings[1]["audio_guide"]
+    assert not settings[2].get("audio_guide")
+
+
+def test_one_recording_per_speaker(doc, tmp_path, monkeypatch):
+    made = []
+
+    def design(folder, entry, language, seed):
+        made.append(entry["voice"])
+        path = folder / "voice.wav"
+        path.write_bytes(b"voice")
+        return path
+
+    monkeypatch.setattr(casting, "design", design)
+    monkeypatch.setattr(casting, "verify_workers", lambda *a: None)
+    loaded, _, _ = compiled(doc)
+    config = {"installed": [casting.DESIGNER]}
+    first = casting.voices(loaded, tmp_path / "v", config)
+    assert list(first) == ["robot"]
+    assert casting.voices(loaded, tmp_path / "v", config) == first and len(made) == 1
+    loaded["cast"]["robot"]["voice_sample"] = "own.wav"
+    assert casting.voices(loaded, tmp_path / "v", config) == {"robot": "own.wav"}
 
 
 def test_shipped_example():
