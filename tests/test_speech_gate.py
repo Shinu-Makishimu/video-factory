@@ -40,6 +40,16 @@ def test_background():
     assert speech.grade(dict(unit(), speech_check="allow_extra"), rows)["passed"]
 
 
+@pytest.mark.parametrize("heard", ["", "one two", "mmm one two", "one two hmm"])
+def test_a_hum_cannot_reject_a_take(heard):
+    hum = speech.grade(unit("Mmm..."), [observation(heard)])
+    assert hum["passed"] is (not heard)
+    assert hum["unscored"] == ["Mmm..."]
+    mixed = speech.grade(unit("Mmm...", "one two"), [observation(heard)])
+    assert mixed["passed"] is bool(heard)
+    assert mixed["transcript"] == heard
+
+
 @pytest.mark.parametrize(
     "heard,passed",
     [

@@ -100,7 +100,14 @@ def grade(unit, rows):
             heard.append(row["heard"])
     transcript = " ".join(heard).strip()
     extra = unit["speech_check"] == "allow_extra"
-    lines = unit.get("dialogue", [])
+    script = unit.get("dialogue", [])
+    # A recognizer hears a hum or a gasp only by chance, so it cannot reject a take.
+    lines = [line for line in script if not set(words(line["text"])) <= reactions()]
+    unscored = [line["text"] for line in script if line not in lines]
+    judged = transcript
+    if unscored:
+        unit = dict(unit, dialogue=lines)
+        judged = " ".join(w for w in words(transcript) if w not in reactions())
     tokenize = (
         characters
         if any(
@@ -112,7 +119,7 @@ def grade(unit, rows):
     )
     if len(list(dialogue_slots(unit))) != len(lines):
         unit = dict(unit, actions=[])
-    result, size, matched = comparison(unit, transcript, tokenize)
+    result, size, matched = comparison(unit, judged, tokenize)
     if not lines:
         failed = not extra and bool(set(words(transcript)) - reactions())
     else:
@@ -128,7 +135,14 @@ def grade(unit, rows):
             or len(missing) > size // 4
             or (not extra and insertions > 1)
         )
-    return dict(result, needs_review=failed, passed=not failed, observations=rows)
+    return dict(
+        result,
+        transcript=transcript,
+        unscored=unscored,
+        needs_review=failed,
+        passed=not failed,
+        observations=rows,
+    )
 
 
 def inspect(src, unit, config, cache):
