@@ -196,6 +196,12 @@
           "light": {
             "$ref": "#/$defs/text"
           },
+          "overlays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/overlay"
+            }
+          },
           "crop": {
             "type": "object",
             "description": "Cut a closer camera out of the place picture, or out of the set of another setup.",
@@ -596,6 +602,46 @@
     }
   },
   "$defs": {
+    "fraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "overlay": {
+      "type": "object",
+      "required": ["at"],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"$ref": "#/$defs/fraction"}
+          }
+        },
+        "picture": {"$ref": "#/$defs/text"},
+        "cut_white": {"type": "boolean"},
+        "text": {"$ref": "#/$defs/text"},
+        "font": {"$ref": "#/$defs/text"},
+        "colour": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+        "surface": {"enum": ["paint", "object"]},
+        "opacity": {"$ref": "#/$defs/fraction"},
+        "wear": {"$ref": "#/$defs/fraction"}
+      },
+      "oneOf": [
+        {"required": ["picture"]},
+        {"required": ["text"]}
+      ],
+      "dependentRequired": {
+        "cut_white": ["picture"],
+        "font": ["text"],
+        "colour": ["text"]
+      }
+    },
     "text": {
       "type": "string",
       "minLength": 1,
