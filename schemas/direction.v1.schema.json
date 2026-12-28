@@ -316,6 +316,14 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "cast": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/text"
+                },
+                "description": "Who is in this picture, when others of the shot come later or have left. Default: everybody of the shot."
+              },
               "show": {
                 "$ref": "#/$defs/text"
               },
@@ -385,6 +393,14 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+              "cast": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/text"
+                },
+                "description": "Who is in this picture, when others of the shot come later or have left. Default: everybody of the shot."
+              },
               "show": {
                 "$ref": "#/$defs/text"
               },

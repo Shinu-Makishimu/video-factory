@@ -1055,3 +1055,22 @@ def test_look_takes_only_clothing_from_a_picture(doc, own_picture):
     robot["looks"]["coat"]["picture"] = "coat.png"
     with pytest.raises(ValueError):
         compiled(doc)
+
+
+def test_start_draws_only_who_is_there(doc):
+    first = doc["shots"][0]
+    first["start"]["show"] = "robot stands alone beside the box"
+    loaded, shots, notes = compiled(doc)
+    everybody = orders(loaded, shots)["open.start"]
+    assert "bird:" in everybody["prompt"] and any("Set start.cast" in n for n in notes)
+    first["start"]["cast"] = ["robot"]
+    loaded, shots, notes = compiled(doc)
+    keys = orders(loaded, shots)
+    alone = keys["open.start"]
+    assert "robot:" in alone["prompt"] and "bird:" not in alone["prompt"]
+    assert "bird" not in alone["identities"]
+    assert "bird:" in keys["open.end"]["prompt"]
+    assert not any("Set start.cast" in n for n in notes)
+    first["start"]["cast"] = ["stranger"]
+    with pytest.raises(ValueError, match="stranger is not in the shot"):
+        compiled(doc)

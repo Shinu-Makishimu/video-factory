@@ -264,7 +264,21 @@ def review(doc):
                 "start out to go on from there, or set start.cut if time has passed"
             )
         for key in ("start", "end"):
-            source = (shot.get(key) or {}).get("from")
+            frame = shot.get(key) or {}
+            for who in sorted(set(frame.get("cast", [])) - set(cast)):
+                problems.append(where + f"{key}.cast: {who} is not in the shot")
+            shown = [
+                n
+                for n in cast
+                if re.search(rf"\b{re.escape(n)}\b", frame.get("show", ""), re.I)
+            ]
+            if "cast" not in frame and shown and len(shown) < len(cast):
+                absent = ", ".join(n for n in cast if n not in shown)
+                notes.append(
+                    where + f"{key} does not name {absent} but gets the portrait. "
+                    f"Set {key}.cast if somebody is not in the picture yet"
+                )
+            source = frame.get("from")
             if source and (
                 source not in {f"{k}.{e}" for k, v in seen.items() for e in v}
                 and not (key == "end" and source == name + ".start" and start)
@@ -388,11 +402,13 @@ def orders(doc, shots):
             if not frame:
                 continue
             name = f"{shot['id']}.{key}"
+            present = frame.get("cast", shot["cast"])
+            known = {k: v for k, v in identities.items() if k in present}
             if "picture" in frame:
                 result[name] = dict(
                     picture=frame["picture"],
                     check=frame.get("check", []),
-                    identities=identities,
+                    identities=known,
                 )
                 continue
             default = "set." + shot["setup"]
@@ -402,7 +418,7 @@ def orders(doc, shots):
             refs = []
             lines = []
             for group, names in (
-                ("cast", visible(doc, shot["cast"])),
+                ("cast", visible(doc, present)),
                 ("props", shot["shot"].get("props", [])),
             ):
                 for entry in names:
@@ -420,7 +436,7 @@ def orders(doc, shots):
                     )
                     lines.append(f"{entry}: {item['look']}{source}.")
             result[name] = dict(
-                identities=identities,
+                identities=known,
                 refs=refs,
                 base=base,
                 prompt="Edit Reference 1. Keep its camera, framing, room or landscape, lighting and "
