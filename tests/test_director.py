@@ -1187,3 +1187,21 @@ def test_end_frame_may_start_from_its_own_empty_set(doc):
     doc["shots"][0]["end"]["from"] = "set.close"
     with pytest.raises(ValueError, match="names no earlier keyframe"):
         compiled(doc)
+
+
+def test_unknown_language_borrows_a_foreign_sample(doc, tmp_path, monkeypatch):
+    spoken = []
+
+    def design(folder, entry, language, seed):
+        spoken.append(language)
+        path = folder / "voice.wav"
+        path.write_bytes(b"voice")
+        return path
+
+    monkeypatch.setattr(casting, "design", design)
+    monkeypatch.setattr(casting, "verify_workers", lambda *a: None)
+    doc["language"] = "Finnish"
+    loaded, _, _ = compiled(doc)
+    config = {"installed": [casting.DESIGNER]}
+    assert list(casting.voices(loaded, tmp_path / "v", config)) == ["robot"]
+    assert spoken == ["english"]

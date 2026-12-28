@@ -59,7 +59,9 @@ def voices(doc, root, config):
         entry = doc["cast"][name]
         if "voice_sample" in entry:
             result[name] = entry["voice_sample"]
-        elif "voice" in entry and language in SAMPLES:
+        elif "voice" in entry:
+            # Only the timbre is taken, so a foreign sample beats a voice that drifts.
+            spoken = language if language in SAMPLES else "english"
             if DESIGNER not in config.get("installed", []):
                 continue
             verify_workers(config, [DESIGNER])
@@ -67,8 +69,8 @@ def voices(doc, root, config):
             result[name] = str(
                 cache.stage(
                     "voice",
-                    [entry["voice"], language, seed, SAMPLES[language]],
-                    lambda tmp: design(tmp, entry, language, seed),
+                    [entry["voice"], spoken, seed, SAMPLES[spoken]],
+                    lambda tmp: design(tmp, entry, spoken, seed),
                 )
             )
     return result
