@@ -308,6 +308,21 @@ def test_repeated_fault_stops_drafts(tmp_path, monkeypatch):
     assert result["fallback"] and len(result["attempts"]) == 2
 
 
+def test_sound_tail_is_cut(tmp_path):
+    request = dict(settings=dict(video_length=24))
+    for name, seconds in (("tail", 1.115), ("long", 1.5), ("short", 0.9)):
+        source = f"sine=duration={seconds}:sample_rate=48000"
+        raw = ff(tmp_path / f"{name}.wav", "-f", "lavfi", "-i", source, "-ac", 2)
+        if name == "tail":
+            assert (
+                len(sound.hybrid.pcm(sound.extract(tmp_path, raw, None, request)))
+                == 48000
+            )
+        else:
+            with pytest.raises(ValueError, match="duration"):
+                sound.extract(tmp_path, raw, None, request)
+
+
 def test_draft_size():
     assert sound.resolution("1024x576") == "256x128"
     assert sound.resolution("576x1024") == "128x256"
@@ -321,5 +336,7 @@ def test_waveform():
     assert not sound.compare(a, a * 0.1)["passed"]
     assert not sound.compare(a, -a)["passed"]
     assert not sound.compare(a, a[:-4800])["passed"]
+    assert sound.compare(a[:-5520], a)["passed"]
+    assert not sound.compare(a[:-12000], a)["passed"]
     delayed = sound.compare(a, np.roll(a, 2400, axis=0))
     assert not delayed["passed"] and delayed["lag"] == pytest.approx(0.05)

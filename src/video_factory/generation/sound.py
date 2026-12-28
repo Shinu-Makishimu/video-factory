@@ -12,6 +12,8 @@ from video_factory.qa import hybrid, speech
 from video_factory.storage import digest, environment, read, write
 
 RATE = 48000
+# The model ends its sound on a whole audio block, a little after the last picture.
+TAIL = 0.2
 
 
 def resolution(size):
@@ -77,8 +79,9 @@ def extract(folder, raw, cleaned_source, request):
     # H3 needs the repeated opening frame and the tail beyond the cut.
     audio = hybrid.pcm(raw)
     length = request["settings"]["video_length"] * (RATE // 24)
-    if abs(len(audio) - length) > RATE * 0.04:
+    if not -0.04 <= (len(audio) - length) / RATE <= TAIL:
         raise ValueError("Draft soundtrack duration mismatch")
+    audio = audio[:length].copy()
     if cleaned_source:
         start = int(request.get("previous_frame", False)) * (RATE // 24)
         cleaned = hybrid.pcm(cleaned_source)
@@ -188,7 +191,7 @@ def compare(expected, actual):
         lag=lag,
         level_ok=level_ok,
         passed=level_ok
-        and abs(delta) <= 0.04
+        and -0.04 <= delta <= TAIL
         and similarity >= 0.98
         and abs(lag) <= 0.01,
     )
