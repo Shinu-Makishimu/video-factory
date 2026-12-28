@@ -6,13 +6,17 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 # Raise it with every change of the result, or caches keep the old pictures.
-RESTORE_VERSION = 8
+RESTORE_VERSION = 9
 CHANGED = 14
 FAINT = 9
+DIM = 5
 SOLID = 12
 RELIT = 50
 RECOLOURED = 0.05
 ALIKE = 0.7
+STRANGE = 0.4
+TEXTURED = 30
+TRUE = 0.85
 SPECK = 0.04
 SAME = 0.5
 REACH = 0.12
@@ -62,6 +66,13 @@ def likeness(first, second, sigma):
     return (soft(a * b, sigma) - mean_a * mean_b) / np.sqrt(spread_a * spread_b)
 
 
+def sharpened(base, alike, sigma):
+    """Tell a set with bolder texture from one drawn anew by its unchanged structure."""
+    grey = base.mean(axis=2)
+    textured = soft(grey * grey, sigma) - soft(grey, sigma) ** 2 > TEXTURED
+    return textured.any() and float(np.median(alike[textured])) > TRUE
+
+
 def hue(image, sigma):
     """Return channel shares, which a change of contrast leaves alone."""
     blurred = soft(image, sigma)
@@ -105,11 +116,12 @@ def restore(base_path, edited_path, target, redrawn_above=REDRAWN):
     matched = tone(edited, base, still, sigma)
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
     calm = difference <= np.quantile(difference, 0.6)
-    redrawn = float(np.abs(matched - base)[calm].mean()) > redrawn_above
     # An edit also sharpens and invents fine texture. Averaged over a wider area
     # that vanishes, while a new object, another hue or a new light remains.
     wide = np.abs(soft(matched, sigma * 3) - soft(base, sigma * 3)).max(axis=2)
     alike = likeness(base, matched, sigma * 2)
+    redrawn = float(np.abs(matched - base)[calm].mean()) > redrawn_above
+    redrawn = redrawn and not sharpened(base, alike, sigma * 2)
     other = (alike < ALIKE) & (wide > SOLID)
     shift = np.abs(hue(matched, sigma * 2) - hue(base, sigma * 2)).max(axis=2)
     changed = (difference > CHANGED) & (other | (shift > RECOLOURED)) | (wide > RELIT)
@@ -119,9 +131,11 @@ def restore(base_path, edited_path, target, redrawn_above=REDRAWN):
     quiet = calmed(edited, base, still, sigma)
     left = np.abs(soft(quiet, sigma) - soft(base, sigma)).max(axis=2)
     weak = (difference > FAINT) & (left > FAINT)
+    # Dark legs on a dark floor hardly differ in level, but the structure is new.
+    weak |= (difference > DIM) & (alike < STRANGE)
     reach = round(base.shape[1] * REACH)
     # Judge the growth on the calmed picture, or stripes made bolder join the figure.
-    differs = likeness(base, quiet, sigma * 2) < 0.8
+    differs = (likeness(base, quiet, sigma * 2) < 0.8) | (alike < STRANGE)
     tinted = np.abs(hue(quiet, sigma * 2) - hue(base, sigma * 2)).max(axis=2)
     figure = grown(changed, weak & (differs | (tinted > RECOLOURED * 0.7)), reach)
     changed = grown(changed, weak, reach)

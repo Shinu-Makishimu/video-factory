@@ -525,6 +525,35 @@ def test_restore_leaves_no_sharper_rim_around_a_figure(tmp_path):
     assert np.abs(result - base)[145:].max() < 12
 
 
+def test_restore_keeps_dark_legs_on_a_dark_floor(tmp_path):
+    rng = np.random.default_rng(5)
+    base = cv2.GaussianBlur(
+        rng.normal(30, 60, (360, 640)).astype(np.float32), (0, 0), 6
+    )
+    base = np.repeat(np.clip(base, 0, 255)[..., None], 3, axis=2).astype(np.uint8)
+    edited = base.copy()
+    edited[80:200, 280:360] = (60, 160, 200)
+    edited[200:300, 290:320] = edited[200:300, 325:350] = 24
+    write_image(tmp_path / "base.png", base)
+    write_image(tmp_path / "edit.png", edited)
+    restore(tmp_path / "base.png", tmp_path / "edit.png", tmp_path / "out.png")
+    result = read_image(tmp_path / "out.png").astype(int)
+    legs = np.abs(result[215:270, 300:312] - edited[215:270, 300:312].astype(int))
+    assert legs.mean() < 5
+
+
+def test_restore_accepts_a_much_bolder_texture(tmp_path):
+    rng = np.random.default_rng(6)
+    wall = cv2.GaussianBlur(rng.normal(0, 90, (360, 640)).astype(np.float32), (0, 0), 2)
+    base = np.repeat((130 + wall)[..., None], 3, axis=2)
+    edited = np.clip(130 + (base - 130) * 4.5, 0, 255).astype(np.uint8)
+    edited[120:240, 280:360] = (40, 40, 220)
+    write_image(tmp_path / "base.png", base.astype(np.uint8))
+    write_image(tmp_path / "edit.png", edited)
+    share = restore(tmp_path / "base.png", tmp_path / "edit.png", tmp_path / "out.png")
+    assert share and share < 0.3
+
+
 def test_restore_does_not_patch_a_set_drawn_anew(tmp_path):
     rng = np.random.default_rng(2)
     for name in ("base", "edited"):
