@@ -234,6 +234,13 @@ def plan(path):
             raise ValueError(f"Duplicate ID or missing predecessor for {name}")
         ids.add(name)
         try:
+            checks = scene.pop("checks", [])
+            for question in checks:
+                if isinstance(question["is"], float):
+                    question["is"] = int(question["is"])
+                at = question.get("at")
+                if isinstance(at, (int, float)) and not at < scene["duration_seconds"]:
+                    raise ValueError("Check time outside scene")
             start_frame = frame
             elapsed += scene["duration_seconds"]
             frame = round(elapsed * fps)
@@ -256,6 +263,8 @@ def plan(path):
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
             item = unit(doc, scene, path, assets, files)
+            if checks:
+                item["checks"] = checks
             if expected:
                 item["expected"] = expected
                 for clip in [item["request"], *item.get("continuations", [])]:

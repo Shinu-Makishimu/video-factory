@@ -18,7 +18,7 @@ from video_factory.providers.h3 import check_resolved
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
-from video_factory.qa import continuity
+from video_factory.qa import continuity, semantic
 from video_factory.storage import digest, environment, read, write
 
 
@@ -251,11 +251,22 @@ def render_unit(
     return src, dict(id=unit["id"], master=finish.get("source"), **result)
 
 
-def guarded(snapshot, unit, render, prior, state, log):
+def check_scene(src, unit, entry, cache):
+    report = semantic.inspect(src, unit["checks"], environment(), cache)
+    entry["semantic"] = report
+    if report["unavailable"]:
+        entry.setdefault("unavailable", {})["semantic"] = report["unavailable"]
+    return report
+
+
+def guarded(snapshot, unit, render, prior, state, log, cache=None):
     policy = snapshot["continuity"]
     attempts = []
     receipt = log.parent / "attempts" / f"{snapshot['units'].index(unit)}.json"
     original = None
+    best = None
+    if unit.get("checks") and cache is None:
+        cache = postprocessing.Cache(log.parent / "stages")
     for attempt in range(policy["limit"] + 1):
         current = continuity.alternative(unit, attempt) if attempt else unit
         state["attempt"] = attempt
@@ -287,8 +298,16 @@ def guarded(snapshot, unit, render, prior, state, log):
                 break
             continue
         entry["continuity"] = report
-        accepted = (
+        technical = (
             continuity.eligible(original, entry) if attempt else not report["blocked"]
+        )
+        review = check_scene(src, unit, entry, cache) if unit.get("checks") else None
+        if review and review["failed_must"]:
+            report["blocked"] = True
+        accepted = (
+            technical
+            and not report["blocked"]
+            and not (review and review["unavailable"])
         )
         attempts.append(
             dict(
@@ -303,16 +322,28 @@ def guarded(snapshot, unit, render, prior, state, log):
                 visual=entry.get("visual_qa"),
                 report=report,
                 eligible=accepted,
+                **({"semantic": review} if review else {}),
             )
         )
         write(receipt, attempts)
         if attempt == 0:
             original = entry
             selected = src, entry, tail
-            if not report["blocked"] or not unit["request"]:
-                break
-        elif accepted:
+        if review and review["unavailable"]:
+            if attempt:
+                selected[1].setdefault("unavailable", {})["semantic"] = review[
+                    "unavailable"
+                ]
+            break
+        if accepted:
             selected = src, entry, tail
+            break
+        if review and (not attempt or technical):
+            score = review["failed_must"], review["failed_prefer"]
+            if best is None or score < best:
+                best = score
+                selected = src, entry, tail
+        if not unit["request"]:
             break
     src, entry, tail = selected
     entry["attempts"] = attempts
@@ -335,9 +366,13 @@ def episode(snapshot, folder, provider, state, log):
             )
 
         if "continuity" in snapshot:
-            src, entry, prior = guarded(snapshot, unit, render, prior, state, log)
+            src, entry, prior = guarded(
+                snapshot, unit, render, prior, state, log, shared
+            )
         else:
             src, entry = render(unit, 0)
+            if unit.get("checks"):
+                check_scene(src, unit, entry, shared)
         outputs.append(src)
         state["scenes"].append(entry)
         write(log, state)
@@ -455,10 +490,19 @@ def execute(
                         entry.update(master=str(raw), sha256=digest(raw))
                     return src, entry
 
+                checks_cache = (
+                    postprocessing.Cache(root / "scene-cache" / "stages")
+                    if unit.get("checks")
+                    else None
+                )
                 if policy:
-                    _, result, _ = guarded(snapshot, unit, single, None, state, log)
+                    _, result, _ = guarded(
+                        snapshot, unit, single, None, state, log, checks_cache
+                    )
                 else:
-                    _, result = single(unit, 0)
+                    src, result = single(unit, 0)
+                    if unit.get("checks"):
+                        check_scene(src, unit, result, checks_cache)
             if any(digest(p) != h for p, h in snapshot["files"].items()):
                 raise ValueError("Input checksum changed during render")
             qa = read(result["qa"])
@@ -471,6 +515,11 @@ def execute(
             for entry in state.get("scenes", [result]):
                 warnings.extend(entry.get("alignment", []))
                 warnings.extend(entry.get("findings", []))
+                checks = entry.get("semantic")
+                if checks and (checks["failed_must"] or checks["failed_prefer"]):
+                    warnings.append(
+                        dict(scene=entry.get("id", unit["id"]), semantic=checks)
+                    )
                 if entry.get("unavailable"):
                     warnings.append(
                         dict(

@@ -200,7 +200,46 @@
       "minItems": 1,
       "items": {
         "type": "object",
+        "dependentSchemas": {
+          "checks": {
+            "required": ["actions", "starting_frame"],
+            "properties": {
+              "finish": {
+                "not": { "required": ["source"] },
+                "properties": {
+                  "lip_sync": { "properties": { "mode": { "not": { "const": "native" } } } }
+                }
+              }
+            }
+          }
+        },
         "properties": {
+          "checks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ask", "is"],
+              "properties": {
+                "ask": { "type": "string", "pattern": "\\S" },
+                "is": {
+                  "oneOf": [
+                    { "type": "boolean" },
+                    { "type": "integer", "minimum": 0, "maximum": 99 }
+                  ]
+                },
+                "at": {
+                  "default": "end",
+                  "oneOf": [
+                    { "enum": ["start", "end", "all"] },
+                    { "type": "number", "minimum": 0 }
+                  ]
+                },
+                "weight": { "enum": ["must", "prefer"], "default": "must" }
+              }
+            }
+          },
           "references": {
             "type": "array",
             "maxItems": 9,
