@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 import uuid
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def read(path):
@@ -29,6 +31,29 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def vision_endpoint(value):
+    try:
+        url = urlsplit(value)
+        host = url.hostname
+        if (
+            url.scheme == "http"
+            and url.username is None
+            and url.path in ("", "/")
+            and not url.query
+            and not url.fragment
+            and url.port != 0
+            and "%" not in url.netloc
+            and (host == "localhost" or ip_address(host).is_loopback)
+        ):
+            address = f"[{host}]" if ":" in host else host
+            port = f":{url.port}" if url.port else ""
+            if url.netloc.lower() == address + port:
+                return f"http://{address}{port}"
+    except (ValueError, AttributeError, TypeError):
+        pass
+    raise ValueError("Expected HTTP loopback vision_endpoint")
+
+
 def environment():
     path = Path(os.getenv("VIDEO_FACTORY_CONFIG", "factory.local.json")).resolve()
     config = (
@@ -46,6 +71,13 @@ def environment():
         url = urlparse(config["endpoint"])
         if url.scheme not in ("http", "https") or not url.hostname:
             raise ValueError("Expected HTTP(S) MCP endpoint")
+    if "vision_endpoint" in config:
+        config["vision_endpoint"] = vision_endpoint(config["vision_endpoint"])
+    if "vision_model" in config and (
+        not isinstance(config["vision_model"], str)
+        or not config["vision_model"].strip()
+    ):
+        raise ValueError("Expected a nonempty vision_model string")
     paths = {
         "outputs",
         "runs",
@@ -67,6 +99,8 @@ def environment():
             "revision",
             "overrides",
             "writer_model",
+            "vision_model",
+            "vision_endpoint",
         }
     )
     if unknown:
