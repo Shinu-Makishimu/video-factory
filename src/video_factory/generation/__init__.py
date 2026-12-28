@@ -121,6 +121,8 @@ def media_key(unit, request, cache, variant):
                 )
                 if value.get("image_start"):
                     data[field]["image_start"] = digest(value["image_start"])
+                if value.get("image_end"):
+                    data[field]["image_end"] = digest(value["image_end"])
         return data
 
     return postprocessing.fingerprint(

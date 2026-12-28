@@ -1,0 +1,139 @@
+"""Take a direction file to a finished film."""
+
+import re
+import shutil
+from pathlib import Path
+
+from video_factory.generation import exclusive, execute
+from video_factory.planner import plan
+from video_factory.postprocessing import fingerprint, media
+from video_factory.providers.server import render_server
+from video_factory.providers.wangp import WanGP
+from video_factory.storage import environment, write
+
+from . import SIZES, load, orders, review, scenario
+from .storyboard import storyboard
+
+STAGES = ("lint", "storyboard", "scenario", "film")
+MUSIC_MODEL = "ace_step_v1_5_turbo_lm_1_7b"
+
+
+def slug(title):
+    return re.sub(r"[^\w-]+", "-", title).strip("-")[:60] or "film"
+
+
+def score(doc, film, folder):
+    """Lay one continuous music bed under the assembled film."""
+    music = doc["music"]
+    seconds = media.info(Path(film))[0]
+    track = dict(enabled=True, fade_out=music.get("fade_out", 1.5))
+    if "file" in music:
+        track.update(provider="file", file=music["file"])
+    else:
+        track.update(
+            provider="wangp",
+            model=MUSIC_MODEL,
+            prompt=music["prompt"],
+            instrumental=True,
+            duration=seconds,
+            seed=doc["seed"],
+        )
+    job = folder / "score.json"
+    write(
+        job,
+        dict(
+            version=4,
+            title=doc["title"],
+            duration_seconds=seconds,
+            scenes=[
+                dict(
+                    id="score",
+                    duration_seconds=seconds,
+                    finish=dict(
+                        source=str(film),
+                        mix=dict(native=1, music=music.get("level", 0.18)),
+                        music=track,
+                    ),
+                )
+            ],
+        ),
+    )
+    return execute(job)["final"]
+
+
+def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
+    if until not in STAGES or not 1 <= takes <= 8 or not 0 <= retries <= 3:
+        raise ValueError("Invalid stage, takes or retries")
+    doc = load(path)
+    shots, notes = review(doc)
+    keyframes = orders(doc, shots)
+    result = dict(
+        title=doc["title"],
+        seconds=round(sum(s["frames"] for s in shots) / 24, 2),
+        shots=[
+            dict(
+                id=s["id"], seconds=round(s["frames"] / 24, 2), continued=s["continued"]
+            )
+            for s in shots
+        ],
+        keyframes=list(keyframes),
+        notes=notes,
+    )
+    if until == "lint":
+        return result
+    config = environment()
+    if "outputs" not in config and provider is None:
+        raise ValueError("Configure WanGP outputs")
+    root = config["runs"]
+    folder = (
+        root
+        / "productions"
+        / f"{slug(doc['title'])}-{fingerprint(str(Path(path).resolve()))[:8]}"
+    )
+    with exclusive(config.get("lock", root / "factory.lock")), render_server():
+        frames, rows = storyboard(
+            provider or WanGP(config),
+            keyframes,
+            SIZES[doc.get("format", "16:9")],
+            doc["seed"],
+            takes,
+            root / "keyframes",
+            folder,
+            config,
+        )
+    result.update(
+        storyboard=str(folder / "storyboard.jpg"),
+        weak_keyframes={
+            r["id"]: r["unavailable"] or [a for a in r["answers"] if not a["passed"]]
+            for r in rows
+            if r["unavailable"] or any(r["failed"])
+        },
+    )
+    if until == "storyboard":
+        return result
+    target = folder / "scenario.json"
+    write(target, scenario(doc, shots, frames))
+    plan(target)
+    result["scenario"] = str(target)
+    if until == "scenario":
+        return result
+    state = execute(
+        target, provider=provider, continuity_policy="strict", retries=retries
+    )
+    film = state.get("final") or state["review_export"]
+    result.update(
+        run_id=state["run_id"],
+        status=state["status"],
+        weak_shots=state.get("blocking_scenes", []),
+    )
+    if "music" in doc:
+        film = score(doc, film, folder)
+    result["film"] = str(film)
+    if out:
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        name = f"{slug(doc['title'])}-{state['run_id'][:8]}"
+        result["film"] = str(shutil.copyfile(film, out / (name + ".mp4")))
+        shutil.copyfile(folder / "storyboard.jpg", out / (name + ".jpg"))
+    write(folder / "report.json", result)
+    return result

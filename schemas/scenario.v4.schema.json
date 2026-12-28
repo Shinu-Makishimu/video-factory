@@ -287,6 +287,19 @@
               }
             ]
           },
+          "ending_frame": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset"
+            ],
+            "properties": {
+              "asset": {
+                "$ref": "#/$defs/text"
+              }
+            },
+            "description": "Picture the scene must land on. Needs a starting picture."
+          },
           "generation": {
             "type": "object",
             "properties": {

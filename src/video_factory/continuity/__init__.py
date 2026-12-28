@@ -1,6 +1,7 @@
 def bindings(s):
-    offset = 1 if s["starting_frame"]["strategy"] != "reference_only" else 0
-    return list(enumerate(s["references"], 1 + offset))
+    # Providers number the start, then the end, then the ordered references.
+    offset = int(s["starting_frame"]["strategy"] != "reference_only")
+    return list(enumerate(s["references"], 1 + offset + ("ending_frame" in s)))
 
 
 def speech_direction(actions):
@@ -26,6 +27,11 @@ def speech_direction(actions):
 def prompt(s, ordered=None):
     ordered = bindings(s) if ordered is None else ordered
     common = []
+    if "ending_frame" in s:
+        common.append(
+            "The shot opens on <Picture 1> and its action arrives naturally at "
+            "<Picture 2>, the final frame, in the same set and framing."
+        )
     for i, ref in ordered:
         common.append(f"<Picture {i}>: {ref['role']} - {ref['description']}.")
     for name, char in s.get("characters", {}).items():

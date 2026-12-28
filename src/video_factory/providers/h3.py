@@ -161,6 +161,7 @@ def compile_clips(scene, assets, g):
         )
         if stop < total:
             part.pop("ending_composition", None)
+            part.pop("ending_frame", None)
         if start:
             part.pop("opening_composition", None)
             part["starting_frame"] = {"strategy": "continuation"}
@@ -226,6 +227,9 @@ def compile_request(scene, assets, g):
     refs = [assets[r["asset"]] for _, r in ordered]
     if strategy == "reference_only" and not refs:
         raise ValueError("References required without a supplied start")
+    ending = scene.get("ending_frame")
+    if ending and strategy == "reference_only":
+        raise ValueError("An ending frame needs a starting picture")
     resolution = f"{width}x{height}"
     opening = None
     if strategy == "generated":
@@ -272,6 +276,8 @@ def compile_request(scene, assets, g):
         video_prompt_type="I" if refs else "",
         prompt=prompt(scene, ordered),
     )
+    if ending:
+        settings.update(image_end=assets[ending["asset"]], image_prompt_type="SE")
     validate_timing(settings, g["mode"])
     return dict(
         settings=settings,
@@ -285,11 +291,13 @@ def check_resolved(request, settings):
     planned = request["settings"]
     refs = settings["image_refs"]
     start = settings.get("image_start")
-    offset = int(planned["image_prompt_type"] == "S")
-    if bool(start) != bool(offset) or (
+    if bool(start) != ("S" in planned["image_prompt_type"]) or (
         planned.get("image_start") and start != planned["image_start"]
     ):
         raise ValueError("Missing or conflicting effective opening")
+    if settings.get("image_end") != planned.get("image_end"):
+        raise ValueError("Missing or conflicting ending")
+    offset = len(planned["image_prompt_type"])
     labels = re.findall(r"<Picture (\d+)>: ([\w-]+) - ", settings["prompt"])
     if (
         refs != planned["image_refs"]
@@ -335,7 +343,7 @@ def preflight(report, settings, mode, root=None):
         raise ValueError("Provider preflight did not report exactly one task")
     task = tasks[0]
     effective = task.get("settings", {})
-    for key in ("image_refs", "image_start"):
+    for key in ("image_refs", "image_start", "image_end"):
         if key in effective and located(effective[key], root) != located(
             settings.get(key), root
         ):
@@ -365,6 +373,10 @@ def preflight(report, settings, mode, root=None):
         1 if settings.get("image_start") else 0
     ):
         raise ValueError("Provider did not report the requested start image")
+    if settings.get("image_end") and not any(
+        x.get("role") == "image_end" for x in inputs
+    ):
+        raise ValueError("Provider did not report the requested end image")
     plan = task.get("window_plan") or {}
     windows = plan.get("windows", [])
     if any(

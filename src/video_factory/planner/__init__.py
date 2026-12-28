@@ -103,7 +103,8 @@ def unit(doc, scene, path, assets, files):
         clips = compile_clips(scene, assets, g)
         request = clips[0]
         settings = request["settings"]
-        for filename in settings["image_refs"] + [settings["image_start"]]:
+        ends = [c["settings"].get("image_end") for c in clips]
+        for filename in settings["image_refs"] + [settings["image_start"], *ends]:
             if filename:
                 with Image.open(filename) as image:
                     image.verify()
