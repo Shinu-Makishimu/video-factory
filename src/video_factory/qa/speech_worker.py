@@ -133,7 +133,7 @@ def listen(spec, device):
             whisper.DecodingOptions(
                 language=code,
                 without_timestamps=True,
-                fp16=device.type == "cuda",
+                fp16=False,
                 sample_len=160,
             ),
         )
@@ -165,8 +165,6 @@ def listen(spec, device):
         mel = whisper.log_mel_spectrogram(
             whisper.pad_or_trim(audio[a:b]), model.dims.n_mels
         ).to(device)
-        if device.type == "cuda":
-            mel = mel.half()
         expected = result["expected_language"]
         if gate:
             # Reuse the encoder output for language detection and decoding.
@@ -222,8 +220,6 @@ def listen(spec, device):
         features = whisper.log_mel_spectrogram(
             whisper.pad_or_trim(segment), model.dims.n_mels
         ).to(device)
-        if device.type == "cuda":
-            features = features.half()
         z = decode(language, features)
         return dict(heard=z.text, no_speech=z.no_speech_prob, logprob=z.avg_logprob)
 
@@ -277,9 +273,41 @@ def align_scenes(slots, results, regions, variants, recognize):
             )
 
 
+def readings(model, device, language, parts, batch_size):
+    """Batch equal windows only. Yield in order so the first exact cut still wins."""
+    from itertools import groupby, islice
+
+    import whisper
+
+    options = whisper.DecodingOptions(
+        language=language, without_timestamps=True, fp16=False, sample_len=160
+    )
+    places = model.encoder.positional_embedding
+    for seconds, group in groupby(parts, key=lambda item: item[0]):
+        while batch := list(islice(group, batch_size)):
+            # Whisper normalizes against the maximum of the entire input tensor.
+            mels = [
+                whisper.log_mel_spectrogram(
+                    whisper.pad_or_trim(cut, seconds * 16000), model.dims.n_mels
+                )
+                for _, cut in batch
+            ]
+            try:
+                model.encoder.positional_embedding = places[: seconds * 50]
+                if len(mels) == 1:
+                    results = [model.decode(mels[0].to(device), options)]
+                else:
+                    import torch
+
+                    results = model.decode(torch.stack(mels).to(device), options)
+            finally:
+                model.encoder.positional_embedding = places
+            for result in results:
+                yield result.text
+
+
 def isolate(spec, device):
     """Find speech whose removal leaves exactly the script."""
-    import whisper
     from silero_vad import get_speech_timestamps, load_silero_vad
     from whisper.tokenizer import TO_LANGUAGE_CODE
 
@@ -296,33 +324,34 @@ def isolate(spec, device):
         return dict(spans=spans, remove=[], heard="")
     model = recognizer(Path(spec["model"]), device)
 
-    places = model.encoder.positional_embedding
-
-    def read(cut, seconds=30):
-        cut = whisper.pad_or_trim(cut, seconds * 16000)
-        mel = whisper.log_mel_spectrogram(cut, model.dims.n_mels)
-        options = whisper.DecodingOptions(
-            language=language, without_timestamps=True, fp16=False, sample_len=160
-        )
-        try:
-            # The encoder costs as much as its window, however short the speech is.
-            model.encoder.positional_embedding = places[: seconds * 50]
-            return model.decode(mel.to(device), options).text
-        finally:
-            model.encoder.positional_embedding = places
+    def read(parts):
+        return readings(model, device, language, parts, spec.get("batch_size", 1))
 
     if len(choices) > len(spans):
-        # A full reading takes many seconds on a CPU, and there may be dozens of choices.
-        alone = []
-        for start, end in spans:
-            part = audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)]
-            alone.append(said(read(part, min(30, int(end - start) + 4))))
+        parts = [
+            (
+                min(30, int(end - start) + 4),
+                i,
+                audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)],
+            )
+            for i, (start, end) in enumerate(spans)
+        ]
+        if spec.get("batch_size", 1) > 1:
+            parts.sort(key=lambda item: item[0])
+        alone = [None] * len(parts)
+        texts = read((seconds, cut) for seconds, _, cut in parts)
+        for (_, i, _), text in zip(parts, texts, strict=True):
+            alone[i] = said(text)
         choices = ranked(choices, spans, alone, script)
-    for remove in choices:
-        cut = audio.clone()
-        for start, end in remove:
-            cut[round(start * 16000) : round(end * 16000)] = 0
-        heard = read(cut)
+
+    def candidates():
+        for remove in choices:
+            cut = audio.clone()
+            for start, end in remove:
+                cut[round(start * 16000) : round(end * 16000)] = 0
+            yield 30, cut
+
+    for remove, heard in zip(choices, read(candidates()), strict=True):
         if said(heard) == script:
             return dict(spans=spans, remove=remove, heard=heard)
     return dict(spans=spans, remove=[], heard="")
@@ -373,6 +402,9 @@ if __name__ == "__main__":
     target = torch.device(
         job.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
     )
+    if target.type == "cuda" and "ranges" not in job:
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
     with torch.inference_mode():
         if "ranges" in job:
             separate(job, target)

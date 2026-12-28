@@ -172,6 +172,7 @@ def render_unit(
 ):
     finish = dict(unit["finish"])
     request = unit["request"]
+    source_hash = None
     if master:
         finish["source"] = str(master)
     elif request:
@@ -223,25 +224,27 @@ def render_unit(
         if receipt.exists():
             saved = read(receipt)
             raw = Path(saved["path"])
-            if digest(raw) != saved["sha256"]:
+            source_hash = digest(raw)
+            if source_hash != saved["sha256"]:
                 raise ValueError("Changed scene master")
         else:
             raw = generate_scene(provider, dict(unit, request=request), work)
+            source_hash = digest(raw)
             opening = request["settings"].get("image_start")
             write(
                 receipt,
                 dict(
                     path=str(raw),
-                    sha256=digest(raw),
+                    sha256=source_hash,
                     media_key=key,
                     opening_sha256=digest(opening) if opening else None,
                 ),
             )
         finish["source"] = str(raw)
     variant = snapshot.get("variants", {}).get(unit["id"])
-    scope = postprocessing.fingerprint(
-        [digest(finish["source"]) if finish.get("source") else finish, variant]
-    )
+    if source_hash is None and finish.get("source"):
+        source_hash = digest(finish["source"])
+    scope = postprocessing.fingerprint([source_hash or finish, variant])
     scene_root = folder.parent / "scene-cache" / scope
     scene_root.mkdir(parents=True, exist_ok=True)
     result = postprocessing.run(
@@ -283,12 +286,19 @@ def needs_checks(unit):
     return unit.get("checks") or unit.get("speech_check")
 
 
-def check_scene(src, unit, entry, cache):
+def check_scene(src, unit, entry, cache, best=None):
     config = environment()
     reports = {}
     if unit.get("checks"):
         reports["semantic"] = semantic.inspect(src, unit["checks"], config, cache)
-    if unit.get("speech_check"):
+    visual = reports.get("semantic", {})
+    # After a mandatory visual failure, speech can only affect fallback ranking.
+    beaten = (
+        best
+        and visual.get("failed_must")
+        and (visual["failed_must"], visual["failed_prefer"]) >= best
+    )
+    if unit.get("speech_check") and not visual.get("unavailable") and not beaten:
         reports["speech"] = speech.inspect(entry["master"], unit, config, cache)
     entry.update(reports)
     missing = {k: r["unavailable"] for k, r in reports.items() if r["unavailable"]}
@@ -305,18 +315,22 @@ def check_scene(src, unit, entry, cache):
 def rescue(unit, render, current, attempt, take, prior, fps, cache):
     """Cut surplus words from a take that has no other fault."""
     try:
-        found = speech.clean(take["master"], unit, environment(), cache)
+        found = speech.clean(
+            take["master"], unit, environment(), cache, take["speech"]["isolate"]
+        )
         if not found:
             return None
         path, removed = found
         src, entry = render(current, attempt, master=path)
         report, tail = continuity.assess(current, entry, src, prior, fps)
         entry["continuity"] = report
-        review = check_scene(src, unit, entry, cache)
+        if report["blocked"]:
+            return None
+        review = check_scene(src, unit, entry, cache, best=(0, 0))
     except Exception as exc:
         logging.warning("Speech of %s was not cleaned: %s", unit["id"], exc)
         return None
-    if report["blocked"] or review["failed_must"] or review["unavailable"]:
+    if review["failed_must"] or review["unavailable"]:
         return None
     entry["speech"]["removed"] = removed
     return src, entry, tail, review
@@ -366,11 +380,11 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
             if attempt
             else not report["blocked"]
         )
-        review = check_scene(src, unit, entry, cache) if needs_checks(unit) else None
+        review = None
+        if technical and not report["blocked"] and needs_checks(unit):
+            review = check_scene(src, unit, entry, cache, best)
         babbles = (
-            technical
-            and not report["blocked"]
-            and review
+            review
             and not review["unavailable"]
             and unit.get("dialogue")
             and review["failed_must"]
@@ -411,7 +425,7 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
         if accepted:
             selected = src, entry, tail
             break
-        if review and (not attempt or technical):
+        if review:
             score = review["failed_must"], review["failed_prefer"]
             if best is None or score < best:
                 best = score
@@ -419,27 +433,32 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
         if not unit["request"]:
             break
         # Cutting the surplus words is much cheaper than another take.
-        saved = babbles and rescue(
+        if not babbles:
+            continue
+        entry["speech"]["isolate"] = {}
+        saved = rescue(
             unit, render, current, attempt, entry, prior, snapshot.get("fps"), cache
         )
-        if saved:
-            *selected, review = saved
-            attempts.append(
-                dict(
-                    attempt=attempt,
-                    cleaned=True,
-                    seed=current["request"]["settings"]["seed"],
-                    master=selected[1].get("master"),
-                    path=str(selected[0]),
-                    qa=selected[1]["qa"],
-                    visual=selected[1].get("visual_qa"),
-                    report=selected[1]["continuity"],
-                    eligible=True,
-                    **review["reports"],
-                )
-            )
+        if not saved:
             write(receipt, attempts)
-            break
+            continue
+        *selected, review = saved
+        attempts.append(
+            dict(
+                attempt=attempt,
+                cleaned=True,
+                seed=current["request"]["settings"]["seed"],
+                master=selected[1].get("master"),
+                path=str(selected[0]),
+                qa=selected[1]["qa"],
+                visual=selected[1].get("visual_qa"),
+                report=selected[1]["continuity"],
+                eligible=True,
+                **review["reports"],
+            )
+        )
+        write(receipt, attempts)
+        break
     src, entry, tail = selected
     entry["attempts"] = attempts
     return src, entry, tail
@@ -565,12 +584,14 @@ def execute(
                 )
             else:
 
-                def single(current, attempt):
+                def single(current, attempt, master=None):
                     work = folder if not attempt else folder / f"retry-{attempt}"
                     work.mkdir(exist_ok=True)
                     finish = dict(current["finish"])
                     if current["request"]:
-                        if not attempt and "baseline" in snapshot:
+                        if master:
+                            raw = master
+                        elif not attempt and "baseline" in snapshot:
                             raw = Path(snapshot["baseline"]["master"])
                             if digest(raw) != snapshot["baseline"]["sha256"]:
                                 raise ValueError("Changed prior master")

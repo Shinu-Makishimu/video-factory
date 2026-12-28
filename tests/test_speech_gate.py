@@ -100,7 +100,8 @@ def test_languages_and_action_order():
     )
 
 
-def test_worker_voice_and_language(monkeypatch):
+@pytest.mark.parametrize("target", ["cpu", "cuda"])
+def test_worker_voice_and_language(monkeypatch, target):
     vad = Mock()
     whisper = MagicMock()
     monkeypatch.setitem(sys.modules, "silero_vad", vad)
@@ -117,7 +118,7 @@ def test_worker_voice_and_language(monkeypatch):
     )
     load = Mock(return_value=model)
     monkeypatch.setattr(speech_worker, "recognizer", load)
-    device = SimpleNamespace(type="cpu")
+    device = SimpleNamespace(type=target)
     spec = dict(
         input="clip",
         model="weights",
@@ -130,6 +131,8 @@ def test_worker_voice_and_language(monkeypatch):
     vad.get_speech_timestamps.return_value = [dict(start=0, end=8000)]
     assert speech_worker.listen(spec, device)[0]["heard"] == "round"
     assert whisper.DecodingOptions.call_args.kwargs["language"] == "code"
+    assert whisper.DecodingOptions.call_args.kwargs["fp16"] is False
+    whisper.log_mel_spectrogram.return_value.to.return_value.half.assert_not_called()
     model.detect_language.assert_not_called()
     model.detect_language.return_value = None, {"auto": 1}
     spec["slots"] = list(speech.windows(unit()))
@@ -139,6 +142,7 @@ def test_worker_voice_and_language(monkeypatch):
 
 @pytest.fixture
 def configured(tmp_path, monkeypatch):
+    monkeypatch.setattr(speech, "free_mib", lambda: 0)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("VIDEO_FACTORY_CONFIG", raising=False)
     write("factory.local.json", dict(speech_model="weights", python="worker"))
@@ -272,3 +276,213 @@ def test_likely_cuts_are_heard_first():
     assert ranked(choices, spans, heard, script)[0] == [spans[1], spans[4]]
     assert ranked(choices, spans, heard, script, 1) == [[spans[1], spans[4]]]
     assert ranked(choices, spans, [list("abcdefghi")] * 6, script) == []
+
+
+@pytest.mark.parametrize(
+    "memory,expected", [("41", "cuda"), ("90\n40", "cpu"), ("N/A", "cpu"), ("", "cpu")]
+)
+def test_budget(tmp_path, monkeypatch, memory, expected):
+    model = tmp_path / "weights"
+    model.write_bytes(b"x")
+    query = Mock(return_value=memory)
+    monkeypatch.setattr(speech.subprocess, "check_output", query)
+    assert speech.choose_device(model, dict(speech_reserve_mib=40))[0] == expected
+    assert query.call_args.args[0][0] == "nvidia-smi"
+    query.side_effect = FileNotFoundError
+    assert speech.choose_device(model, {})[0] == "cpu"
+
+
+@pytest.mark.parametrize("failure", [None, "oom", "invalid"])
+def test_device_retry_and_reuse(tmp_path, configured, monkeypatch, failure):
+    src = tmp_path / "take"
+    src.touch()
+    devices = []
+    query = Mock(return_value=20000)
+    monkeypatch.setattr(speech, "free_mib", query)
+
+    def recognize(folder, name, cfg, source, output, **kw):
+        devices.append(cfg["device"])
+        if failure and cfg["device"] == "cuda":
+            write(output, [])
+            if failure == "oom":
+                raise RuntimeError("oom")
+        else:
+            write(output, [observation("round")])
+
+    monkeypatch.setattr(hybrid, "worker", recognize)
+    cache = Cache(tmp_path)
+    report = speech.inspect(src, unit("round"), configured, cache)
+    assert devices == (["cuda", "cpu"] if failure else ["cuda"])
+    assert report["device"] == devices[-1] and report["seconds"] >= 0
+    assert report["passed"]
+    query.return_value = 0
+    configured["speech_reserve_mib"] = 30000
+    assert speech.inspect(src, unit("round"), configured, cache)["device"] == "cache"
+    query.assert_called_once()
+
+
+def test_retry_after_isolate(tmp_path, configured, monkeypatch):
+    shot = dict(unit("round"), request=dict(settings=dict(seed=1)))
+    snapshot = dict(units=[shot], continuity=dict(mode="strict", limit=1))
+    write("qa.json", dict(frames=20, fps=20, size=[64, 64], flags=[]))
+    calls = []
+
+    def render(current, i):
+        calls.append("render")
+        write(f"native{i}", i)
+        return str(i), dict(master=f"native{i}", qa="qa.json")
+
+    def recognize(folder, name, cfg, source, output, **kw):
+        calls.append((name, cfg["device"]))
+        if name == "speech":
+            write(output, [observation("round" if read(source) else "other")])
+        elif cfg["device"] == "cuda":
+            assert kw["batch_size"] == 4
+            raise RuntimeError("no cuda build")
+        else:
+            assert kw["batch_size"] == 1
+            write(output, dict(remove=[], spans=[], heard=""))
+
+    monkeypatch.setattr(speech, "free_mib", Mock(side_effect=[0, 20000, 20000]))
+    monkeypatch.setattr(hybrid, "worker", recognize)
+    monkeypatch.setattr(
+        continuity, "assess", lambda *a: (dict(blocked=False, incidents=[]), None)
+    )
+    generation.guarded(snapshot, shot, render, None, {}, tmp_path / "status.json")
+    assert calls == [
+        "render",
+        ("speech", "cpu"),
+        ("surplus", "cuda"),
+        ("surplus", "cpu"),
+        "render",
+        ("speech", "cuda"),
+    ]
+    report = read(tmp_path / "attempts/0.json")[0]["speech"]["isolate"]
+    assert report["device"] == "cpu" and report["seconds"] >= 0
+
+
+def test_batch_keeps_window_sizes_and_order(monkeypatch):
+    whisper, torch = MagicMock(), MagicMock()
+    monkeypatch.setitem(sys.modules, "whisper", whisper)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    def tensor(value):
+        return SimpleNamespace(to=lambda device: value)
+
+    whisper.pad_or_trim.side_effect = lambda part, size: (part, size)
+    whisper.log_mel_spectrogram.side_effect = lambda pair, bins: tensor(pair)
+    torch.stack.side_effect = lambda items: tensor([item.to(None) for item in items])
+    model = MagicMock()
+    places = model.encoder.positional_embedding = list(range(1500))
+
+    def decode(data, options):
+        if isinstance(data, list):
+            return [decode(item, options) for item in data]
+        part, size = data
+        assert len(model.encoder.positional_embedding) == size // 320
+        return SimpleNamespace(text=part)
+
+    model.decode.side_effect = decode
+    parts = [(4, "a"), (4, "b"), (5, "c"), (30, "d"), (30, "e")]
+    for size, count in [(1, 5), (4, 3)]:
+        model.decode.reset_mock()
+        assert list(speech_worker.readings(model, "cpu", "en", parts, size)) == list(
+            "abcde"
+        )
+        assert model.decode.call_count == count
+        assert model.encoder.positional_embedding is places
+        assert whisper.DecodingOptions.call_args.kwargs == dict(
+            language="en", without_timestamps=True, fp16=False, sample_len=160
+        )
+
+
+def test_rejected_before_models(tmp_path, configured, monkeypatch):
+    shot = dict(unit(), request=dict(settings=dict(seed=1)), checks=[{}])
+    snapshot = dict(units=[shot], continuity=dict(mode="strict", limit=0))
+    monkeypatch.setattr(continuity, "assess", lambda *a: (dict(blocked=True), None))
+    checks = Mock()
+    monkeypatch.setattr(generation, "check_scene", checks)
+    render = Mock(return_value=("clip", dict(qa="qa.json")))
+    generation.guarded(snapshot, shot, render, None, {}, tmp_path / "status.json")
+    checks.assert_not_called()
+
+
+def test_single_rescue_reuses_clean_master(tmp_path, configured, monkeypatch):
+    shot = dict(
+        unit("round"), finish={}, models=[], request=dict(settings=dict(seed=1))
+    )
+    write("job.json", {})
+    write("qa.json", dict(seconds=2, fps=24, flags=[]))
+    write("native", "other")
+    write("clean", "round")
+    monkeypatch.setattr(
+        generation, "plan", lambda p: dict(units=[shot], files={}, duration_seconds=2)
+    )
+    monkeypatch.setattr(continuity, "references", lambda u: [])
+    monkeypatch.setattr(continuity, "assess", lambda *a: (dict(blocked=False), None))
+    monkeypatch.setattr(generation, "verify_workers", lambda *a: None)
+    generate = Mock(return_value=tmp_path / "native")
+    monkeypatch.setattr(generation, "generate_scene", generate)
+    monkeypatch.setattr(
+        generation.postprocessing,
+        "run",
+        lambda *a, document: dict(final=document["source"], qa="qa.json"),
+    )
+    monkeypatch.setattr(generation, "review", lambda cache, current, src, entry: src)
+    monkeypatch.setattr(
+        speech, "clean", Mock(return_value=(tmp_path / "clean", [[1, 2]]))
+    )
+
+    def recognize(folder, name, cfg, source, output, **kw):
+        write(output, [observation(read(source))])
+
+    monkeypatch.setattr(hybrid, "worker", recognize)
+    result = generation.execute("job.json", provider=Mock(), continuity_policy="strict")
+    generate.assert_called_once()
+    assert result["attempts"][-1]["cleaned"]
+    assert result["master"] == str(tmp_path / "clean")
+
+
+def test_beaten_visual_skips_speech(configured, monkeypatch):
+    shot = dict(unit("round"), checks=[{}])
+    listen = Mock()
+    monkeypatch.setattr(speech, "inspect", listen)
+    monkeypatch.setattr(
+        semantic,
+        "inspect",
+        Mock(return_value=dict(failed_must=1, failed_prefer=0, unavailable=None)),
+    )
+    result = generation.check_scene("src", shot, {}, None, best=(1, 0))
+    assert result["failed_must"] == 1
+    listen.assert_not_called()
+
+
+def test_isolate_restores_order_before_ranking(monkeypatch):
+    vad = Mock()
+    vad.get_speech_timestamps.return_value = [
+        dict(start=a * 16000, end=b * 16000) for a, b in [(0, 1), (2, 4), (5, 6)]
+    ]
+    monkeypatch.setitem(sys.modules, "silero_vad", vad)
+    monkeypatch.setitem(sys.modules, "whisper", MagicMock())
+    monkeypatch.setitem(
+        sys.modules, "whisper.tokenizer", SimpleNamespace(TO_LANGUAGE_CODE={})
+    )
+    audio = MagicMock()
+    audio.__getitem__.side_effect = lambda key: key.stop
+    monkeypatch.setattr(speech_worker, "samples", Mock(return_value=audio))
+    monkeypatch.setattr(speech_worker, "recognizer", Mock())
+
+    def readings(model, device, lang, parts, size):
+        for seconds, cut in parts:
+            yield "one" if seconds == 30 else str(cut)
+
+    def rank(choices, spans, alone, script):
+        assert alone == [["16000"], ["64000"], ["96000"]]
+        return [[spans[2]], [spans[0]]]
+
+    monkeypatch.setattr(speech_worker, "ranked", rank)
+    monkeypatch.setattr(speech_worker, "readings", readings)
+    spec = dict(input="take", model="weights", language="en", script="one")
+    expected = speech_worker.isolate(spec, "cpu")
+    assert expected["remove"] == [[5, 6]]
+    assert speech_worker.isolate(dict(spec, batch_size=4), "cuda") == expected

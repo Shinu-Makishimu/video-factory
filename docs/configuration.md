@@ -48,8 +48,43 @@ large-v3 `model.safetensors` or the directory containing that file.
 The worker Python needs openai-whisper, PyTorch, NumPy, silero-vad and
 safetensors for those weights. FFmpeg must be on PATH. Optional
 `speech_packages` adds a local package directory to the worker import path.
-Recognition runs offline on CPU because WanGP may keep GPU memory allocated
-between takes. Silent windows skip Whisper inference.
+
+Перед проверкой речи и поиском лишних слов фабрика запрашивает свободную
+память через `nvidia-smi`. Для CUDA нужен удвоенный размер файла весов
+(запас на перевод из FP16 в FP32) плюс `speech_reserve_mib` (по умолчанию
+4096 МиБ). Для нескольких видеокарт берётся минимум. Если данных нет или
+памяти мало, используется CPU. При ошибке CUDA фабрика дожидается выхода
+процесса и повторяет проверку на CPU. На тишине Whisper не загружается.
+
+В отчёте попытки поля `speech.device`, `device_reason` и `seconds`
+описывают проверку вместе с запуском процесса и возможным повтором.
+Для поиска лишних слов те же поля находятся в `speech.isolate`.
+Значение `cache` означает чтение готового результата без запуска процесса.
+Устройство не меняет ключ кэша. Обе ветки используют FP32, одинаковые
+параметры декодирования и пороги. Старые записи CPU остаются пригодными.
+
+При поиске лишних слов CUDA обрабатывает до `speech_batch_size` фрагментов
+одинаковой длительности окна за раз (по умолчанию 4). Значение 1 включает
+поочерёдную обработку, как на CPU. Нормализация каждого фрагмента отдельная.
+Порядок вариантов и выбор первого совпадения сохраняются.
+
+Для проверки после съёмки запустите из корня проекта в окружении фабрики
+с настроенным `factory.local.json`:
+
+```powershell
+$env:PYTHONPATH = "src"
+python scripts/listen_benchmark.py --cpu-batch .\speech.json .\surplus.json .\take.mp4
+```
+
+Укажите свои пути к входным заданиям или дублям. Для видео без задания
+проверяется вся звуковая дорожка с автоопределением языка или с `--language`.
+Для поиска лишних слов нужно задание с полями `script` и `language`.
+Старые файлы `surplus.json` могли содержать только результат поиска.
+Скрипт не использует кэш и не заменяет CUDA на CPU при сбое. Он выводит
+время каждого запуска и все различия, включая дробные оценки. FP32
+не гарантирует побитового совпадения на разном оборудовании. Повторите
+с `--batch-size 1`, чтобы исключить влияние группировки. Флаг `--cpu-batch`
+дополнительно сравнивает пакетную обработку на CPU с поочерёдной.
 
 Add `"speech_check": "script"` to a generated v4 H3 scene to check the native
 master before mixing. Omit the field to skip recognition. Without dialogue,

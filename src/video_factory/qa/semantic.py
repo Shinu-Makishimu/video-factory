@@ -131,12 +131,19 @@ def sample(src, checks, folder, model, endpoint):
             groups.setdefault(index, []).append(i)
 
     results = [None] * len(checks)
+    final = max(groups)
     for index, ids in sorted(groups.items()):
         image = folder / f"{index}.png"
         frame = end if index == last else next(frames(src, index, index + 1, 1))[1]
         if not write_image(image, frame):
             raise ValueError(f"Cannot save frame {index}")
-        rows = verify([image], [checks[i] for i in ids], model=model, endpoint=endpoint)
+        rows = verify(
+            [image],
+            [checks[i] for i in ids],
+            model=model,
+            endpoint=endpoint,
+            keep_alive=0 if index == final else "5s",
+        )
         for i, row in zip(ids, rows, strict=True):
             if results[i] is None or (results[i]["passed"] and not row["passed"]):
                 results[i] = dict(row, frame=index, seconds=round(index / fps, 6))
