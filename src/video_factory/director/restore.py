@@ -8,13 +8,14 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 # Raise it with every change of the result, or caches keep the old pictures.
-RESTORE_VERSION = 12
+RESTORE_VERSION = 13
 CHANGED = 14
 FAINT = 9
 DIM = 5
 SOLID = 12
 RELIT = 50
 UNSURE = 0.2
+FOUND = 0.5
 RECOLOURED = 0.05
 ALIKE = 0.7
 STRANGE = 0.4
@@ -155,6 +156,10 @@ def segmented(base, matched, quiet, figure, sigma, target):
     keep = stats[:, cv2.CC_STAT_AREA] >= core.size * 0.005
     keep[np.unique(labels[distance < 3 * sigma])] = False
     keep[np.unique(labels[distance <= 1.5])] = True
+    # A bag on a thin strap hangs beside the figure. Repainted walls differ less.
+    sizes = np.maximum(stats[:, cv2.CC_STAT_AREA], 1)
+    power = np.bincount(labels.ravel(), np.abs(delta).mean(axis=2).ravel()) / sizes
+    keep |= (sizes >= core.size * 0.0005) & (power > 2 * RELIT)
     keep[0] = False
     extra = keep[labels]
     solid = core | extra.astype(np.uint8)
@@ -186,9 +191,7 @@ def restore(base_path, edited_path, target, figure=None, *, redrawn_above=REDRAW
             figure /= 255
         if reason := coverage(figure):
             logging.warning(reason)
-        else:
-            quiet = calmed(edited, base, still, sigma)
-            return segmented(base, matched, quiet, figure, sigma, target)
+            figure = None
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
     calm = difference <= np.quantile(difference, 0.6)
     # An edit also sharpens and invents fine texture. Averaged over a wider area
@@ -204,6 +207,12 @@ def restore(base_path, edited_path, target, figure=None, *, redrawn_above=REDRAW
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     changed = without_specks(changed, alike, wide)
     quiet = calmed(edited, base, still, sigma)
+    if figure is not None:
+        # A character the model failed to find must not be wiped off the picture.
+        found = float(((figure > UNSURE) & (changed > 0)).sum()) / max(changed.sum(), 1)
+        if found >= FOUND or not changed.any():
+            return segmented(base, matched, quiet, figure, sigma, target)
+        logging.warning(f"Segmentation finds {found:.0%} of the change, ignored")
     left = np.abs(soft(quiet, sigma) - soft(base, sigma)).max(axis=2)
     weak = (difference > FAINT) & (left > FAINT)
     # Dark legs on a dark floor hardly differ in level, but the structure is new.

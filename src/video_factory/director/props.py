@@ -68,6 +68,13 @@ def subject_name(look, label):
     return subject
 
 
+def species(look):
+    """Name what a character is, without the clothes and traits that follow."""
+    noun = re.split(r"[,.;(]| (?:with|in|about|wearing|who) ", look.strip())[0]
+    noun = re.sub(r"^(?:a|an|one|the) ", "", noun, flags=re.I)
+    return " ".join(noun.split()[-6:]) or "character"
+
+
 def anonymous(state, cast):
     """A model that sees one frame cannot know who carries which name."""
     for name in sorted(cast, key=len, reverse=True):

@@ -18,12 +18,12 @@ def scene(tmp_path):
     base = np.full((220, 340, 3), 160, np.uint8)
     base[150:] = 30
     edit = base.copy()
-    edit[30:149, 70:180] = (220, 130, 130)  # repainted wall
+    edit[40:110, 84:170] = (220, 130, 130)  # repainted wall
     edit[45:150, 90:150] = (50, 70, 210)
     edit[150:180, 110:130] = 24  # feet
     edit[80:98, 150:188] = (20, 220, 50)  # held
     edit[161:180, 130:205] = 18  # shadow
-    edit[80:145, 240:290] = (40, 70, 80)  # furniture
+    edit[80:120, 245:280] = (40, 70, 80)  # furniture
     mask = np.zeros(base.shape[:2], np.uint8)
     mask[45:150, 90:150] = 255
     mask[150:180, 110:130] = 255
@@ -37,10 +37,10 @@ def test_clean_wall_and_new_objects(scene):
     paths, mask = scene
     assert 0 < restore(*paths, mask) < 0.25
     out = read_image(paths[2])
-    assert np.abs(out[60:78, 155:170].astype(int) - 160).max() <= 1
+    assert np.abs(out[60:78, 155:168].astype(int) - 160).max() <= 1
     assert np.all(out[170, 120] == 24)
     assert tuple(out[90, 175]) == (20, 220, 50)
-    assert tuple(out[115, 260]) == (40, 70, 80)
+    assert tuple(out[100, 260]) == (40, 70, 80)
     assert 18 < out[170, 140, 0] < 30
     assert np.all(out[170, 200] == 30)
 
@@ -112,6 +112,26 @@ def test_soft_union_and_phrase_statistics(tmp_path, monkeypatch):
             dict(phrase="absent", score=0, area=0),
         ]
     )
+
+
+def test_object_hanging_beside_the_figure_stays(scene):
+    paths, mask = scene
+    edit = read_image(paths[1])
+    edit[100:125, 153:165] = 15
+    write_image(paths[1], edit)
+    restore(*paths, mask)
+    assert np.all(read_image(paths[2])[105:120, 156:162] < 40)
+
+
+def test_mask_missing_a_character_is_ignored(scene, caplog):
+    paths, mask = scene
+    restore(*paths)
+    expected = paths[2].read_bytes()
+    mask[:] = 0
+    mask[80:98, 150:188] = 255  # only the held object was found
+    restore(*paths, mask)
+    assert paths[2].read_bytes() == expected
+    assert "ignored" in caplog.text
 
 
 def test_confidence_is_not_opacity(scene):

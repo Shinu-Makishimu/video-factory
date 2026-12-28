@@ -1116,7 +1116,12 @@ def test_frame_nouns_do_not_change_the_edit(doc):
     first["end"]["cast"] = ["bird"]
     loaded, shots, _ = compiled(doc)
     before = orders(loaded, shots)
-    assert before["open.start"]["phrases"] == ["person", "character", "animal", "box"]
+    assert before["open.start"]["phrases"] == [
+        "tin robot",
+        "person",
+        "animal",
+        "box",
+    ]
     doc["cast"]["robot"]["noun"] = "robot"
     doc["cast"]["bird"]["noun"] = "paper bird"
     doc["props"]["box"]["noun"] = "crate"
@@ -1164,3 +1169,12 @@ def test_mask_cache_is_below_the_raw_edit(tmp_path, monkeypatch):
     order["phrases"] = ["robot"]
     assert board.draw(*args, config)["path"] != third["path"]
     assert calls[-1] == ("cpu", ["robot"]) and len(painter.jobs) == 1
+
+
+def test_species_names_the_character_without_clothes():
+    from video_factory.director.props import species
+
+    assert (
+        species("one tall blue robot with a red scarf, two arms") == "tall blue robot"
+    )
+    assert species("old wooden puppet, green hat") == "old wooden puppet"

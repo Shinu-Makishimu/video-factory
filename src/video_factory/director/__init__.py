@@ -11,7 +11,7 @@ from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
 
 from .overlays import validate
-from .props import shot_checks, subject_name
+from .props import shot_checks, species, subject_name
 
 FPS = 24
 RATE = 48000
@@ -471,11 +471,10 @@ def orders(doc, shots):
                     item = doc[group][entry]
                     if group == "cast":
                         item = person(doc, shot["shot"], entry)[1]
-                        if entry in frame.get("cast", []):
-                            if noun := item.get("noun"):
-                                phrases.append(noun)
-                            else:
-                                phrases.extend(["person", "character", "animal"])
+                        if noun := item.get("noun"):
+                            phrases.append(noun)
+                        else:
+                            phrases.extend([species(item["look"]), "person", "animal"])
                     else:
                         label = entry.replace("_", " ")
                         phrases.append(
