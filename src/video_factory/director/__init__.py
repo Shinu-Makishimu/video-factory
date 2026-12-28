@@ -15,6 +15,8 @@ WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
 LONGEST = 15
 AVOID = ["on-screen text", "extra limbs", "duplicate characters", "cuts", "morphing"]
+# Whoever is drawn into a set shapes every character placed there later.
+EMPTY = [{"ask": "How many people or characters are in the picture?", "is": 0}]
 MATCH = "match identity, shape, colours and clothing, ignore the picture background and pose"
 
 
@@ -299,7 +301,7 @@ def orders(doc, shots):
             base=None,
             prompt=f"{lead}An empty set with nobody in it. {place['look']}. Camera: {setup['camera']}. "
             f"Lighting: {setup.get('light', 'natural')}. Style: {doc['style']}. No text.",
-            check=[],
+            check=EMPTY,
         )
     for shot in shots:
         for key in ("start", "end"):
@@ -441,6 +443,11 @@ def scenario(doc, shots, keyframes, recordings=None):
             *(f"{k}: {doc['props'][k]['look']}" for k in source.get("props", [])),
             *source.get("keep", []),
         ]
+        if not visible(doc, shot["cast"]):
+            keep.append(
+                "Nobody enters the picture and no hand reaches in, "
+                "every change happens by itself"
+            )
         if sound:
             keep.append("Sound: " + sound)
         scene = dict(

@@ -286,6 +286,30 @@ def test_restore_ignores_a_sharpened_texture(tmp_path):
     assert result[95, 225, 2] > 180
 
 
+def test_restore_keeps_a_new_light_and_drops_specks(tmp_path):
+    base = np.full((180, 320, 3), 90, np.uint8)
+    edited = base.copy()
+    edited[60:110, 60:110] = (20, 90, 200)
+    edited[140:146, 250:256] = 200
+    write_image(tmp_path / "base.png", base)
+    write_image(tmp_path / "edited.png", edited)
+    restore(tmp_path / "base.png", tmp_path / "edited.png", tmp_path / "out.png")
+    result = read_image(tmp_path / "out.png")
+    assert result[85, 85, 2] > 180
+    assert (result[130:, 230:] == 90).all()
+
+
+def test_empty_places_stay_empty(doc):
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert keys["set.wide"]["check"][0]["is"] == 0
+    doc["shots"] = [dict(doc["shots"][1], cast=[], start={"show": "an empty yard"})]
+    doc["shots"][0]["beats"] = [{"do": "the box opens"}]
+    loaded, shots, _ = compiled(doc)
+    v4 = scenario(loaded, shots, frames(orders(loaded, shots)))
+    assert any("Nobody enters" in c for c in v4["scenes"][0]["constraints"])
+
+
 def test_missing_checker_is_not_a_pass(tmp_path, monkeypatch):
     order = {
         "a": dict(refs=[], base=None, prompt="x", check=[{"ask": "?", "is": True}])

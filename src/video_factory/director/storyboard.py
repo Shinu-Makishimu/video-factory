@@ -12,7 +12,7 @@ from .restore import restore
 from .sheet import sheet
 
 STEP = 7919
-RESTORE_VERSION = 3
+RESTORE_VERSION = 4
 
 
 def fit(source, size, folder):

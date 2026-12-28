@@ -6,8 +6,11 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 CHANGED = 14
-RECOLOURED = 22
+SOLID = 12
+RELIT = 50
+RECOLOURED = 0.05
 ALIKE = 0.7
+SPECK = 0.04
 WIDEST = 0.8
 
 
@@ -18,7 +21,7 @@ def tone(edited, base, still, sigma):
     source, wanted = soft(edited, sigma), soft(base, sigma)
     for c in range(3):
         a, b = source[..., c][still], wanted[..., c][still]
-        gain = float(np.clip(b.std() / max(a.std(), 1), 0.6, 1.4))
+        gain = float(np.clip(max(b.std(), 1) / max(a.std(), 1), 0.6, 1.4))
         result[..., c] = (edited[..., c] - a.mean()) * gain + b.mean()
     return np.clip(result, 0, 255)
 
@@ -36,6 +39,20 @@ def likeness(first, second, sigma):
     return (soft(a * b, sigma) - mean_a * mean_b) / np.sqrt(spread_a * spread_b)
 
 
+def hue(image, sigma):
+    """Return channel shares, which a change of contrast leaves alone."""
+    blurred = soft(image, sigma)
+    # The constant keeps noise in dark areas from looking like colour.
+    return blurred / (blurred.sum(axis=2, keepdims=True) + 45)
+
+
+def without_specks(mask):
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    areas = stats[:, cv2.CC_STAT_AREA].copy()
+    areas[0] = 0
+    return (areas >= max(1, SPECK * areas.max()))[labels].astype(np.uint8)
+
+
 def restore(base_path, edited_path, target):
     """Save the composite. Return the changed share, or None if the framing moved."""
     base = read_image(base_path).astype(np.float32)
@@ -47,12 +64,15 @@ def restore(base_path, edited_path, target):
     still = difference <= np.quantile(difference, 0.5)
     matched = tone(edited, base, still, sigma)
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
-    # A sharpened texture differs but keeps its structure. A new object does not.
-    other = likeness(base, matched, sigma * 2) < ALIKE
+    # An edit also sharpens and invents fine texture. Averaged over a wider area
+    # that vanishes, while a new object, another hue or a new light remains.
     wide = np.abs(soft(matched, sigma * 3) - soft(base, sigma * 3)).max(axis=2)
-    changed = (difference > CHANGED) & (other | (wide > RECOLOURED))
+    other = (likeness(base, matched, sigma * 2) < ALIKE) & (wide > SOLID)
+    shift = np.abs(hue(matched, sigma * 2) - hue(base, sigma * 2)).max(axis=2)
+    changed = (difference > CHANGED) & (other | (shift > RECOLOURED)) | (wide > RELIT)
     changed = changed.astype(np.uint8)
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    changed = without_specks(changed)
     size = round(base.shape[1] / 28) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     changed = cv2.morphologyEx(changed, cv2.MORPH_CLOSE, disc)
