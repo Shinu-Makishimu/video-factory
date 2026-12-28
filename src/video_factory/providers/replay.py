@@ -170,7 +170,9 @@ def replay(entry, index, clip, roles, files, outputs):
         # Multipart boundaries live by the master. Scene boundaries are shared.
         work = raw.parent.parent if raw.parent.name.startswith("clip-") else raw.parent
         for base in (work, work.parent):
-            for path in (base / "stages" / "boundary").glob("*/latest.json"):
+            for path in (base / "stages").glob("*/*/latest.json"):
+                if path.parent.parent.name not in ("boundary", "anchored"):
+                    continue
                 saved = receipt(path)
                 if saved.get("sha256") == staged_hash(start):
                     candidates.append(saved.get("path"))

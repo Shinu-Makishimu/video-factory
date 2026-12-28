@@ -300,6 +300,14 @@ def review(doc):
     return shots, notes
 
 
+def steady(doc, shots, shot):
+    """Tell whether every earlier shot of this setup kept its camera and light."""
+    same = [s for s in shots[: shots.index(shot)] if s["setup"] == shot["setup"]]
+    return not any(
+        "light" in s["shot"] or any(b.get("camera") for b in s["beats"]) for s in same
+    )
+
+
 def orders(doc, shots):
     """List keyframes in dependency order. References come before the prompt text."""
     result = {}
@@ -423,8 +431,10 @@ def scenario(doc, shots, keyframes, recordings=None):
     for name, item in doc["props"].items():
         if "picture" in item:
             assets["prop-" + name] = item["picture"]
+    unused = {"set." + s["setup"] for s in shots}
+    unused -= {"set." + s["setup"] for s in shots if s["continued"]}
     for name, file in keyframes.items():
-        if not name.startswith("set."):
+        if name not in unused:
             assets["key-" + name.replace(".", "-")] = str(file)
     scenes = []
     for shot in shots:
@@ -525,6 +535,8 @@ def scenario(doc, shots, keyframes, recordings=None):
         if shot["continued"]:
             scene["previous_frame"] = True
             scene["previous_scene"] = shot["continued"]
+            if steady(doc, shots, shot):
+                scene["background"] = f"key-set-{shot['setup']}"
             # The strategy is ignored for a continuation, the schema still needs one.
             scene["opening_composition"] = "Continue the previous shot"
         else:

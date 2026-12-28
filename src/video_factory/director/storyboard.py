@@ -8,11 +8,10 @@ from video_factory.postprocessing import fingerprint
 from video_factory.qa import semantic
 from video_factory.storage import digest, read, write
 
-from .restore import restore
+from .restore import RESTORE_VERSION, restore
 from .sheet import sheet
 
 STEP = 7919
-RESTORE_VERSION = 8
 
 
 def fit(source, size, folder, crop=None):

@@ -11,6 +11,7 @@ from pathlib import Path
 from video_factory import assembly, postprocessing
 from video_factory.assembly.episode import assemble
 from video_factory.audio.master import interval
+from video_factory.director.restore import FILMED, RESTORE_VERSION, restore
 from video_factory.planner import plan
 from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
@@ -37,6 +38,20 @@ def exclusive(path):
 
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
+
+
+def anchored(cache, frame, background):
+    """Give a filmed frame the untouched background back that it started from."""
+
+    def make(folder):
+        target = folder / "anchored.png"
+        if restore(background, frame, target, FILMED) is None:
+            # The set itself has changed. The filmed frame is the better start.
+            shutil.copyfile(frame, target)
+        return target
+
+    key = [digest(frame), digest(background), RESTORE_VERSION]
+    return cache.stage("anchored", key, make)
 
 
 def errors(exc):
@@ -164,6 +179,8 @@ def render_unit(
             previous = preceding(snapshot, unit, outputs)
             index = int(postprocessing.media.probe(previous)[1]["nb_frames"]) - 1
             frame = boundary_image(shared, previous, index)
+            if "background" in unit:
+                frame = anchored(shared, frame, unit["background"])
             request = dict(
                 request, settings=dict(request["settings"], image_start=str(frame))
             )

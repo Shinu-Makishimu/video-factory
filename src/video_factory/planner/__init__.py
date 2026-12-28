@@ -184,6 +184,11 @@ def unit(doc, scene, path, assets, files):
             if "previous_scene" in scene
             else {}
         ),
+        **(
+            {"background": str(assets[scene["background"]])}
+            if "background" in scene
+            else {}
+        ),
         transition=scene.get("transition", "cut"),
     )
 
@@ -363,6 +368,8 @@ def plan(path):
                     if len(units) + 1 == len(doc["scenes"])
                     else start + round(frame * rate / fps),
                 ]
+            if "background" in item and not item["previous_frame"]:
+                raise ValueError("background needs previous_frame")
             source = item.get("previous_scene")
             if source and (
                 not item["previous_frame"] or source not in {u["id"] for u in units}

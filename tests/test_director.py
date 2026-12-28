@@ -20,10 +20,10 @@ from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
 from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
-from video_factory.generation import preceding
+from video_factory.generation import anchored, preceding
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
-from video_factory.postprocessing import media
+from video_factory.postprocessing import Cache, media
 from video_factory.storage import DATA, environment, read, write
 
 
@@ -157,6 +157,27 @@ def test_a_shot_goes_on_after_a_closer_one(doc):
     assert stay["previous_scene"] == "look" and stay["depends_on"] == ["look"]
     finished = ["open.mp4", "look.mp4", "detail.mp4"]
     assert preceding(snapshot, stay, finished) == "look.mp4"
+
+
+def test_a_continued_shot_gets_its_background_back(doc, tmp_path):
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    write("job.json", scenario(loaded, shots, frames(keys)))
+    assert plan("job.json")["units"][2]["background"].endswith("set.wide.png")
+    doc["shots"][0]["beats"][0]["camera"] = "circles the robot"
+    loaded, shots, _ = compiled(doc)
+    v4 = scenario(loaded, shots, frames(orders(loaded, shots)))
+    assert "background" not in v4["scenes"][2]
+
+    base = np.full((180, 320, 3), 90, np.uint8)
+    filmed = base + np.random.default_rng(3).integers(0, 7, base.shape, np.uint8)
+    filmed[60:140, 140:190] = (20, 40, 200)
+    write_image(tmp_path / "set.png", base)
+    write_image(tmp_path / "last.png", filmed)
+    cache = Cache(tmp_path / "stages")
+    path = anchored(cache, tmp_path / "last.png", tmp_path / "set.png")
+    result = read_image(path)
+    assert (result[:, :90] == 90).all() and result[100, 165, 2] > 180
 
 
 def test_a_new_start_may_not_silently_reset_the_scene(doc):
