@@ -4,18 +4,23 @@ def bindings(s):
 
 
 def speech_direction(actions):
-    elapsed=0
-    windows=[]
+    elapsed = 0
+    windows = []
     for action in actions:
-        end=elapsed+action["duration_seconds"]
-        if line:=action.get("_speech"):
-            windows.append(f'{elapsed:g}-{end:g}s {line["speaker"]} only in {line["language"]}')
-        elapsed=end
+        end = elapsed + action["duration_seconds"]
+        if line := action.get("_speech"):
+            windows.append(
+                f"{elapsed:g}-{end:g}s {line['speaker']} only in {line['language']}"
+            )
+        elapsed = end
     if not windows:
         return "Audio: no speech or narration throughout. Keep mouths closed. Ambient sound only."
-    return ("Audio: "+ "; ".join(windows)+
-            ". Say only the scripted words once. Listeners keep mouths closed. "
-            "Outside these windows, no voices or mouth movement. Keep ambient sound.")
+    return (
+        "Audio: "
+        + "; ".join(windows)
+        + ". Say only the scripted words once. Listeners keep mouths closed. "
+        "Outside these windows, no voices or mouth movement. Keep ambient sound."
+    )
 
 
 def prompt(s, ordered=None):

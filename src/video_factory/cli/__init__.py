@@ -113,8 +113,8 @@ def main(argv=None):
     hybrid_parser.add_argument("--config", type=Path, required=True)
     hybrid_parser.add_argument("--report-only", action="store_true")
     export_parser = subs.add_parser("export-aac")
-    export_parser.add_argument("source",type=Path)
-    export_parser.add_argument("output",type=Path)
+    export_parser.add_argument("source", type=Path)
+    export_parser.add_argument("output", type=Path)
     audit_parser = subs.add_parser("audit-speech")
     audit_parser.add_argument("run_id")
     audit_parser.add_argument("--model", type=Path, required=True)
@@ -159,7 +159,7 @@ def main(argv=None):
         elif cmd == "export-aac":
             from video_factory.qa.hybrid import export_aac
 
-            result=export_aac(args.source,args.output)
+            result = export_aac(args.source, args.output)
         elif cmd == "hybrid":
             from video_factory.qa.hybrid import hybrid
 
