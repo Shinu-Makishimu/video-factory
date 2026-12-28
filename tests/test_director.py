@@ -250,6 +250,23 @@ def test_restore_keeps_untouched_pixels(tmp_path):
     assert result[90, 230, 2] > 180 and result[90, 230, 1] < 60
 
 
+def test_restore_ignores_a_sharpened_texture(tmp_path):
+    wave = np.sin(np.arange(320) / 5)
+
+    def stripes(depth):
+        return np.tile((120 + depth * wave)[None, :, None], (180, 1, 3))
+
+    edited = stripes(60)
+    edited[70:120, 200:250] = (0, 0, 255)
+    write_image(tmp_path / "base.png", stripes(25).astype(np.uint8))
+    write_image(tmp_path / "edited.png", edited.astype(np.uint8))
+    target = tmp_path / "out.png"
+    assert 0 < restore(tmp_path / "base.png", tmp_path / "edited.png", target) < 0.2
+    result = read_image(target)
+    assert (result[:, :150] == read_image(tmp_path / "base.png")[:, :150]).all()
+    assert result[95, 225, 2] > 180
+
+
 def test_missing_checker_is_not_a_pass(tmp_path, monkeypatch):
     order = {
         "a": dict(refs=[], base=None, prompt="x", check=[{"ask": "?", "is": True}])

@@ -6,6 +6,8 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 CHANGED = 14
+RECOLOURED = 22
+ALIKE = 0.7
 WIDEST = 0.8
 
 
@@ -25,6 +27,15 @@ def soft(image, sigma):
     return cv2.GaussianBlur(image, (0, 0), sigma)
 
 
+def likeness(first, second, sigma):
+    """Correlate local structure. More contrast or sharpness keeps the value high."""
+    a, b = (soft(x, 1.2).mean(axis=2) for x in (first, second))
+    mean_a, mean_b = soft(a, sigma), soft(b, sigma)
+    spread_a = np.maximum(soft(a * a, sigma) - mean_a**2, 4)
+    spread_b = np.maximum(soft(b * b, sigma) - mean_b**2, 4)
+    return (soft(a * b, sigma) - mean_a * mean_b) / np.sqrt(spread_a * spread_b)
+
+
 def restore(base_path, edited_path, target):
     """Save the composite. Return the changed share, or None if the framing moved."""
     base = read_image(base_path).astype(np.float32)
@@ -36,7 +47,11 @@ def restore(base_path, edited_path, target):
     still = difference <= np.quantile(difference, 0.5)
     matched = tone(edited, base, still, sigma)
     difference = np.abs(soft(matched, sigma) - soft(base, sigma)).max(axis=2)
-    changed = (difference > CHANGED).astype(np.uint8)
+    # A sharpened texture differs but keeps its structure. A new object does not.
+    other = likeness(base, matched, sigma * 2) < ALIKE
+    wide = np.abs(soft(matched, sigma * 3) - soft(base, sigma * 3)).max(axis=2)
+    changed = (difference > CHANGED) & (other | (wide > RECOLOURED))
+    changed = changed.astype(np.uint8)
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     size = round(base.shape[1] / 28) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
