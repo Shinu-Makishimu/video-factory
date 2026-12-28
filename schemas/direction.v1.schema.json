@@ -91,7 +91,14 @@
               "type": "object",
               "additionalProperties": false,
               "minProperties": 1,
+              "not": {
+                "required": ["clothing", "picture"]
+              },
               "properties": {
+                "clothing": {
+                  "$ref": "#/$defs/text",
+                  "description": "Picture of an outfit. The factory draws the character wearing it."
+                },
                 "look": {
                   "$ref": "#/$defs/text"
                 },

@@ -12,7 +12,7 @@ from .props import shot_checks
 
 FPS = 24
 GROUPS = ("cast", "places", "props", "setups")
-FILES = ("picture", "voice_sample", "file", "font")
+FILES = ("picture", "clothing", "voice_sample", "file", "font")
 SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
@@ -80,13 +80,25 @@ def portraits(doc, shots):
             look = shot["shot"].get("wear", {}).get(name)
             if look and not {"picture", "match"} & entry["looks"][look].keys():
                 drawn = "picture" not in entry
+                clothing = entry["looks"][look].get("clothing")
+                dressed = (
+                    "Dress the character in exactly the clothing from Reference 2: copy "
+                    "its cut, colours, pattern and details. Take nothing else from "
+                    "Reference 2, neither a face, hair, pose, text nor background. "
+                    if clothing
+                    else ""
+                )
                 result.setdefault(
                     f"{name}.{look}",
                     dict(
-                        refs=[] if drawn else pictures(entry)[:1],
+                        refs=[
+                            *([] if drawn else pictures(entry)[:1]),
+                            *([clothing] if clothing else []),
+                        ],
                         base=name if drawn else None,
                         prompt="The same character as in Reference 1, same face and "
-                        f"build. New look: {person(doc, shot['shot'], name)[1]['look']}. {tail}",
+                        f"build. {dressed}New look: "
+                        f"{person(doc, shot['shot'], name)[1]['look']}. {tail}",
                         check=alone,
                         whole=True,
                     ),

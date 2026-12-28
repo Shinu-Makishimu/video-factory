@@ -1034,3 +1034,24 @@ def test_step_beats_are_local_to_the_native_mix(doc):
         del action["steps"]
     write("job.json", job)
     assert plan("job.json")["units"][0]["request"] == first["request"]
+
+
+@pytest.mark.parametrize("own_picture", [True, False])
+def test_look_takes_only_clothing_from_a_picture(doc, own_picture):
+    robot = doc["cast"]["robot"]
+    robot["looks"] = {"coat": {"look": "a red coat", "clothing": "coat.png"}}
+    frames(["coat"])
+    if not own_picture:
+        del robot["picture"]
+    for shot in doc["shots"]:
+        shot.pop("wear", None)
+    doc["shots"][1]["wear"] = {"robot": "coat"}
+    loaded, shots, _ = compiled(doc)
+    job = portraits(loaded, shots)["robot.coat"]
+    assert Path(job["refs"][-1]) == Path("coat.png").resolve()
+    # The portrait always comes first: it is either given or drawn before.
+    assert len(job["refs"]) == 1 + own_picture and bool(job["base"]) != own_picture
+    assert "clothing from Reference 2" in job["prompt"]
+    robot["looks"]["coat"]["picture"] = "coat.png"
+    with pytest.raises(ValueError):
+        compiled(doc)
