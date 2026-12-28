@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from video_factory.director import storyboard
 from video_factory.director.restore import restore
 from video_factory.images import read_image, write_image
 from video_factory.qa import segment_worker
@@ -162,3 +163,53 @@ def test_picture_already_on_the_wall_stays(tmp_path):
     out = read_image(paths[2])
     assert np.abs(out[50:110, 250:294].astype(int) - base[50:110, 250:294]).max() <= 2
     assert np.abs(out[130, 90].astype(int) - (40, 70, 200)).max() < 40
+
+
+def test_end_frame_stands_on_the_empty_set(tmp_path, monkeypatch):
+    size = (320, 200)
+    colours = dict(room=(150, 150, 150), old=(200, 60, 40), new=(40, 60, 200))
+
+    def figure(left, colour):
+        image = Image.new("RGB", size, colours["room"])
+        image.paste(colours[colour], (left, 50, left + 60, 180))
+        return image
+
+    pictures = [
+        Image.new("RGB", size, colours["room"]),
+        figure(60, "old"),
+        figure(200, "new"),
+    ]
+
+    class Provider:
+        def submit(self, kind, request, dest, progress):
+            path = dest / "opening.png"
+            pictures[int(request["prompt"])].save(path)
+            return path
+
+    def mask(folder, edited, phrases, config):
+        path = folder / "mask.png"
+        with Image.open(edited) as image:
+            pixels = np.asarray(image.convert("RGB")).astype(int)
+        drawn = np.abs(pixels - 150).max(axis=2) > 30
+        write_image(path, (drawn * 255).astype(np.uint8))
+        return path, "key"
+
+    monkeypatch.setattr(storyboard.segment, "mask", mask)
+    frames, _ = storyboard.storyboard(
+        Provider(),
+        {
+            name: dict(base=base, refs=[], check=[], prompt=str(i), phrases=["person"])
+            for i, (name, base) in enumerate(
+                [("set.room", None), ("a.start", "set.room"), ("a.end", "a.start")]
+            )
+        },
+        size,
+        1,
+        1,
+        tmp_path,
+        tmp_path,
+        dict(segment_model="sam"),
+    )
+    out = read_image(frames["a.end"]).astype(int)
+    assert np.abs(out[60:170, 40:140] - 150).max() <= 2
+    assert np.abs(out[100, 230] - 150).max() > 60

@@ -110,6 +110,9 @@ def draw(provider, order, size, seed, takes, folder, config):
             # Repeated edits sharpen the whole picture. Keep the set itself exact.
             figure = None
             suffix = ""
+            # Behind an edited frame its own characters are still standing. With a
+            # mask the new ones go straight onto the empty set.
+            background = order.get("background", order["refs"][0])
             if config.get("segment_model") and order.get("phrases"):
                 mask, key = segment.mask(dest, path, order["phrases"], config)
                 figure = read_image(mask, cv2.IMREAD_GRAYSCALE)
@@ -119,12 +122,14 @@ def draw(provider, order, size, seed, takes, folder, config):
                 if reason := coverage(figure / 255):
                     details["fallback"] = reason
                 suffix = "-" + key
+                if background != order["refs"][0]:
+                    suffix += "-" + digest(background)[:8]
             edited, path = path, dest / f"restored-{RESTORE_VERSION}{suffix}.png"
             if not path.exists():
                 if figure is None:
                     restore(order["refs"][0], edited, path)
                 else:
-                    restore(order["refs"][0], edited, path, figure)
+                    restore(background, edited, path, figure)
         key = fingerprint([digest(path), *policy])
         receipt = dest / f"check-{key[:16]}.json"
         if receipt.exists():
@@ -151,6 +156,7 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
     """Render keyframes in order. An edited frame waits for the frame it edits."""
     frames = {}
     empty = {}
+    sets = {}
     rows = []
     for name, order in orders.items():
         if "picture" in order or "crop" in order:
@@ -169,6 +175,9 @@ def storyboard(provider, orders, size, seed, takes, root, target, config):
             )
         else:
             base = [frames[order["base"]]] if order["base"] else []
+            if base and not order.get("whole"):
+                sets[name] = sets.get(order["base"], base[0])
+                order = dict(order, background=str(sets[name]))
             row = draw(
                 provider,
                 dict(order, refs=[str(p) for p in [*base, *order["refs"]]]),
