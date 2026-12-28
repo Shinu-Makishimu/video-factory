@@ -438,6 +438,11 @@
               }
             ]
           },
+          "check_props": {
+            "type": "boolean",
+            "default": true,
+            "description": "Ask about visible prop states on the last frame of the take."
+          },
           "set_change": {
             "type": "boolean"
           },

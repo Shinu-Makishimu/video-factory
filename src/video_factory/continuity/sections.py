@@ -12,11 +12,16 @@ def compose(scene, ordered, voices):
     started = scene["starting_frame"]["strategy"] != "reference_only"
     anchors = []
     retention = []
+    exception = (
+        ", except for the scripted prop changes"
+        if any(a.get("transitions") for a in scene["actions"])
+        else ""
+    )
     if started:
         anchors.append((0, 1))
         retention.append(
             "<Picture 1> (appears in [Shot 1]): fully_preserved - the set, framing, "
-            "light, clothing and place of everything stay as they are."
+            f"light, clothing and place of everything stay as they are{exception}."
         )
     if "ending_frame" in scene:
         anchors.append((seconds, 2))
@@ -48,7 +53,7 @@ def compose(scene, ordered, voices):
         definitions.append(sentence(f"{label} is {name}from {binding}"))
         retention.append(
             f"{label} (appears in [Shot 1]): fully_preserved - identity, shape, "
-            "proportions, colours and clothing stay unchanged."
+            f"proportions, colours and clothing stay unchanged{exception}."
         )
     for name, entry in scene.get("characters", {}).items():
         if name not in subjects:
@@ -71,7 +76,7 @@ def compose(scene, ordered, voices):
     if started:
         body.append(
             "Continue directly from <Picture 1>, preserving its subjects, clothes, "
-            "composition, set and light."
+            f"composition, set and light{exception}."
         )
     moves = [a["camera"] for a in scene["actions"] if a.get("camera")]
     if not moves:

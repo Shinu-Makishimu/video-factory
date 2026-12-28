@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from video_factory import generation
 from video_factory.configuration import check
 from video_factory.director import (
     cast_pictures,
@@ -152,6 +153,7 @@ def test_a_shot_goes_on_after_a_closer_one(doc):
     doc["shots"].insert(2, close)
     loaded, shots, notes = compiled(doc)
     assert shots[3]["continued"] == "look"
+    assert shots[1]["checks"][-1]["weight"] == "must"
     assert "shot stay: continues from the last frame of look" in notes
     keys = orders(loaded, shots)
     write("job.json", scenario(loaded, shots, frames(keys)))
@@ -245,6 +247,136 @@ def test_state_carries_between_shots(doc):
         "box": {"from": "closed", "to": "open"}
     }
     assert shots[1]["before"] == {"box": "open"}
+    assert shots[0]["after"] == shots[1]["after"] == {"box": "open"}
+    assert shots[2]["after"] == {}
+
+
+def test_prop_checks_follow_actual_frame_dependencies(doc):
+    first, second, third = doc["shots"]
+    first["end"].pop("check")
+    third.update(start=dict(show="later", cut=True), props=["box"])
+    _, shots, _ = compiled(doc)
+    # The second shot takes a keyframe, the third has a cut.
+    question = {"ask": "Is the box open?", "is": True, "at": "end", "weight": "prefer"}
+    assert shots[0]["checks"] == [question]
+    assert shots[1]["checks"] == [*second["check"], question]
+    assert shots[2]["checks"] == [*third["check"], question]
+    del first["end"]
+    _, shots, _ = compiled(doc)
+    assert shots[0]["checks"] == [dict(question, weight="must")]
+
+
+def test_direction_without_changes_and_repeated_check(doc):
+    first, second, _ = doc["shots"]
+    first["beats"] = [{"do": "Robot waits"}]
+    first["end"] = dict(
+        show="closed box", check=[{"ask": "Is the box closed?", "is": True}]
+    )
+    first["check"] = [{"ask": "Is the box closed?", "is": True, "weight": "prefer"}]
+    loaded, shots, _ = compiled(doc)
+    assert shots[0]["checks"] == [dict(first["end"]["check"][0], at="end")]
+    assert shots[1]["checks"][-1]["ask"] == "Is the box closed?"
+
+    def request():
+        loaded, shots, _ = compiled(doc)
+        write("job.json", scenario(loaded, shots, frames(orders(loaded, shots))))
+        return plan("job.json")["units"][1]["request"]
+
+    before = request()
+    second["check_props"] = False
+    assert request() == before
+
+
+@pytest.mark.parametrize("at", [None, "all", "start", 1])
+def test_authored_end_question_wins(doc, at):
+    manual = {"ask": "Is THE box still open ?", "is": True, "weight": "prefer"}
+    if at is not None:
+        manual["at"] = at
+    doc["shots"][1]["check"] = [manual]
+    checks = compiled(doc)[1][1]["checks"]
+    assert checks[0] == manual
+    assert len(checks) == (1 if at in (None, "all") else 2)
+
+
+def test_prop_lint_and_opt_out(doc):
+    second = doc["shots"][1]
+    for name, state in [("key", "in a hand outside the frame"), ("pin", "ready")]:
+        doc["props"][name] = dict(look=name, starts=state)
+        second["props"].append(name)
+    _, shots, notes = compiled(doc)
+    assert len(shots[1]["checks"]) == 2
+    assert any("shot look: prop key" in n and "visible" in n for n in notes)
+    assert any("shot look: prop pin" in n and "visual" in n for n in notes)
+    second["check_props"] = False
+    _, shots, notes = compiled(doc)
+    assert shots[1]["checks"] == second["check"]
+    assert any("prop box" in n and "check_props" in n for n in notes)
+
+
+def test_idle_props_are_checked_but_not_prompted(doc):
+    first, second, _ = doc["shots"]
+    first.pop("end")
+    first["beats"] = [{"do": "Robot waits"}]
+    second["beats"] = [
+        {"do": "Lift the lid", "change": {"box": "open"}},
+        {"do": "Lower the lid", "change": {"box": "closed"}},
+    ]
+    doc["props"]["lamp"] = dict(look="a brass lamp", starts="on the desk")
+    second["props"].append("lamp")
+    _, shots, _ = compiled(doc)
+    assert shots[1]["after"] == {"box": "closed", "lamp": "on the desk"}
+    assert shots[1]["checks"][-1]["ask"] == "Is the brass lamp on the desk?"
+    wait, move, last = prompts(doc)
+    # Naming an idle prop tempts the model to use it.
+    told = wait + move + last
+    assert "box stays" not in told and "lamp stays" not in told
+    assert "Perform only the listed actions" in wait and "Lift the lid" not in wait
+    assert "At the end the box is closed" in move
+    assert "clothing for the whole take, except" in move
+
+
+@pytest.mark.parametrize("continued", [True, False])
+def test_failed_prop_on_selected_take(doc, tmp_path, monkeypatch, continued):
+    if not continued:
+        doc["shots"].pop()
+    checks = compiled(doc)[1][1]["checks"]
+    unit = dict(id="look", request=dict(settings=dict(seed=1)), checks=checks)
+    snapshot = dict(units=[unit], continuity=dict(mode="strict", limit=1))
+    write("qa.json", dict(frames=20, fps=20, size=[64, 64], flags=[]))
+    monkeypatch.setattr(generation, "environment", lambda: dict(vision_model="fake"))
+    monkeypatch.setattr(
+        generation.continuity,
+        "assess",
+        lambda u, e, s, *a: (dict(blocked=False, incidents=[]), s),
+    )
+
+    def render(current, attempt):
+        path = tmp_path / str(attempt)
+        path.write_text(str(attempt))
+        return path, dict(id="look", qa="qa.json")
+
+    def sample(src, questions, *args):
+        count = 2 if continued and src.name == "0" else 1
+        monkeypatch.setattr(
+            board.semantic,
+            "ask",
+            lambda *a, **kw: [
+                dict(answer=count, reason="Counted robots"),
+                dict(answer=False, reason="Closed lid"),
+            ],
+        )
+        return board.semantic.verify([], questions)
+
+    monkeypatch.setattr(board.semantic, "sample", sample)
+    src, entry, tail = generation.guarded(
+        snapshot, unit, render, None, {}, tmp_path / "status.json"
+    )
+    assert src == tail and src.name == ("1" if continued else "0")
+    assert len(entry["attempts"]) == (2 if continued else 1)
+    assert entry["continuity"]["blocked"] is continued
+    failed = produce.failed_checks(dict(scenes=[entry]), "open")
+    assert failed == produce.failed_checks(entry, "look")
+    assert [r["reason"] for r in failed["look"]] == ["Closed lid"]
 
 
 def test_look_replaces_picture_and_speaker(doc):

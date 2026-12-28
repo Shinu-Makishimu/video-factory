@@ -66,6 +66,16 @@ def score(doc, film, folder):
     return execute(job)["final"]
 
 
+def failed_checks(state, first):
+    """Report failed visual checks on the selected takes, including preferences."""
+    result = {}
+    for scene in state.get("scenes", [state]):
+        rows = scene.get("semantic", {}).get("results", [])
+        if failed := [row for row in rows if not row["passed"]]:
+            result[scene.get("id", first)] = failed
+    return result
+
+
 def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     if until not in STAGES or not 1 <= takes <= 8 or not 0 <= retries <= 3:
         raise ValueError("Invalid stage, takes or retries")
@@ -150,6 +160,7 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
         run_id=state["run_id"],
         status=state["status"],
         weak_shots=state.get("blocking_scenes", []),
+        failed_checks=failed_checks(state, shots[0]["id"]),
         speech_cleaned=[
             s["id"]
             for s in state.get("scenes", [])
