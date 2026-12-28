@@ -244,6 +244,8 @@
             "type": "number",
             "exclusiveMinimum": 0
           },
+          "pan": {"type": "number", "minimum": -1, "maximum": 1},
+          "muffled": {"type": "boolean"},
           "volume": {
             "type": "number",
             "minimum": 0

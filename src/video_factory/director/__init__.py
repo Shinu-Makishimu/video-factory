@@ -1,8 +1,11 @@
 """Compile a short authored direction into keyframe orders and a v4 scenario."""
 
 import re
+import subprocess
+from math import isfinite
 from pathlib import Path
 
+from video_factory.audio.master import decoded_length
 from video_factory.configuration import check
 from video_factory.providers.h3 import MAX_WINDOW, padded_length
 from video_factory.storage import read
@@ -11,6 +14,7 @@ from .overlays import validate
 from .props import shot_checks
 
 FPS = 24
+RATE = 48000
 GROUPS = ("cast", "places", "props", "setups")
 FILES = ("picture", "clothing", "voice_sample", "file", "font")
 SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
@@ -155,6 +159,12 @@ def load(path):
         doc.setdefault(group, {})
     missing = [f for f in files(doc) if not Path(f).is_file()]
     if missing:
+        for shot in doc["shots"]:
+            for effect in shot.get("effects", []):
+                if effect["file"] in missing:
+                    raise ValueError(
+                        f"shot {shot['id']}: missing effect file {effect['file']}"
+                    )
         raise ValueError("Missing files " + ", ".join(missing))
     return doc
 
@@ -171,11 +181,27 @@ def files(value):
                 yield from files(item)
 
 
+def effect_offset(effect, beats, frames):
+    """Count whole frames before the beat, then round only the authored offset."""
+    for key in ("at", "gain_db", "fade_in", "fade_out", "pan"):
+        if not isfinite(effect.get(key, 0)):
+            raise ValueError(f"{key} must be finite")
+    beat = int(effect.get("beat", 1))
+    if not 1 <= beat <= len(beats):
+        raise ValueError(f"unknown beat {beat}")
+    before = sum(b["frames"] for b in beats[: beat - 1])
+    offset = before * (RATE // FPS) + round(effect["at"] * RATE)
+    if not 0 <= offset < frames * (RATE // FPS):
+        raise ValueError("at is outside the shot")
+    return offset
+
+
 def review(doc):
     """Resolve every shot in story order. Collect all problems before any inference."""
     problems = []
     notes = []
     shots = []
+    sounds = set()
     states = {k: p["starts"] for k, p in doc["props"].items()}
     seen = {}
     for name, setup in doc["setups"].items():
@@ -293,6 +319,24 @@ def review(doc):
         # Whole provider windows keep the ending picture on the last visible frame.
         frames = length - bool(continued)
         beats[-1]["frames"] += frames - total
+        effects = []
+        for number, effect in enumerate(shot.get("effects", []), 1):
+            label = where + f"effect {number}: "
+            try:
+                offset = effect_offset(effect, beats, frames)
+            except ValueError as exc:
+                problems.append(label + str(exc))
+                continue
+            file = effect["file"]
+            if file not in sounds:
+                try:
+                    decoded_length(Path(file))
+                except (ValueError, subprocess.CalledProcessError):
+                    problems.append(
+                        label + f"expected decodable mono or stereo audio in {file}"
+                    )
+                sounds.add(file)
+            effects.append((offset, effect))
         if frames / FPS > LONGEST:
             notes.append(where + f"{frames / FPS:.1f} s, takes over 15 s drift more")
         spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say")) / PACE
@@ -318,6 +362,7 @@ def review(doc):
             start=start,
             continued=continued,
             beats=beats,
+            effects=effects,
             frames=frames,
             cast=cast,
             before=before,
