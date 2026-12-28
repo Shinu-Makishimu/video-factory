@@ -160,7 +160,6 @@ def review(doc):
     shots = []
     states = {k: p["starts"] for k, p in doc["props"].items()}
     seen = {}
-    previous = None
     for name, setup in doc["setups"].items():
         if setup["place"] not in doc["places"]:
             problems.append(f"setup {name}: unknown place {setup['place']}")
@@ -225,20 +224,22 @@ def review(doc):
         if set(cast) <= doc["cast"].keys() and len(speakers) > len(visible(doc, cast)):
             problems.append(where + "every voice needs a visible character in the shot")
         start = shot.get("start")
-        same = previous and previous["setup"] == shot["setup"]
-        continued = False
+        # The latest take from this camera, also when closer shots came between.
+        earlier = next((s for s in shots[::-1] if s["setup"] == shot["setup"]), None)
+        continued = None
         if start is None:
-            if not same:
-                problems.append(where + "describe start after a change of setup")
-            elif "end" in previous["shot"]:
-                start = {"use": previous["id"] + ".end"}
+            if not earlier:
+                problems.append(where + "describe start, this setup is new")
+            elif "end" in earlier["shot"]:
+                start = {"use": earlier["id"] + ".end"}
             else:
-                continued = True
-                notes.append(
-                    where + f"continues from the last frame of {previous['id']}"
-                )
-        elif same and "from" not in start and "picture" not in start:
-            notes.append(where + "new start in the same setup reads as a jump cut")
+                continued = earlier["id"]
+                notes.append(where + f"continues from the last frame of {continued}")
+        elif earlier and not start.keys() & {"from", "picture", "cut"}:
+            problems.append(
+                where + f"a new start throws away where {earlier['id']} ended. Leave "
+                "start out to go on from there, or set start.cut if time has passed"
+            )
         for key in ("start", "end"):
             source = (shot.get(key) or {}).get("from")
             if source and (
@@ -249,11 +250,11 @@ def review(doc):
                     where + f"{key}.from names no earlier keyframe {source}"
                 )
         total = sum(b["frames"] for b in beats)
-        length = padded_length(total + continued)
+        length = padded_length(total + bool(continued))
         if length > MAX_WINDOW:
             problems.append(where + f"{total / FPS:g} s exceeds one take, split it")
         # Whole provider windows keep the ending picture on the last visible frame.
-        frames = length - continued
+        frames = length - bool(continued)
         beats[-1]["frames"] += frames - total
         if frames / FPS > LONGEST:
             notes.append(where + f"{frames / FPS:.1f} s, takes over 15 s drift more")
@@ -283,7 +284,6 @@ def review(doc):
         )
         seen[name] = [k for k in ("start", "end") if shot.get(k)]
         shots.append(item)
-        previous = item
     if sum(s["frames"] for s in shots) > 600 * FPS:
         problems.append("the film exceeds 600 seconds")
     if problems:
@@ -506,6 +506,7 @@ def scenario(doc, shots, keyframes, recordings=None):
             scene["lighting"] = setup["light"]
         if shot["continued"]:
             scene["previous_frame"] = True
+            scene["previous_scene"] = shot["continued"]
             # The strategy is ignored for a continuation, the schema still needs one.
             scene["opening_composition"] = "Continue the previous shot"
         else:

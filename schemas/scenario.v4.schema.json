@@ -1254,6 +1254,10 @@
           "transition": {
             "const": "cut"
           },
+          "previous_scene": {
+            "type": "string",
+            "description": "With previous_frame, the earlier scene to go on from. Default: the scene right before."
+          },
           "previous_frame": {
             "type": "boolean"
           },

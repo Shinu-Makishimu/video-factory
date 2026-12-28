@@ -20,6 +20,7 @@ from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
 from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
+from video_factory.generation import preceding
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
 from video_factory.postprocessing import media
@@ -137,6 +138,44 @@ def test_scenario_plans_offline(doc):
     assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
 
 
+def test_a_shot_goes_on_after_a_closer_one(doc):
+    close = dict(
+        id="detail",
+        setup="close",
+        cast=["robot"],
+        start={"show": "the robot, close"},
+        beats=[{"do": "Robot blinks", "seconds": 5}],
+    )
+    doc["shots"].insert(2, close)
+    loaded, shots, notes = compiled(doc)
+    assert shots[3]["continued"] == "look"
+    assert "shot stay: continues from the last frame of look" in notes
+    keys = orders(loaded, shots)
+    write("job.json", scenario(loaded, shots, frames(keys)))
+    snapshot = plan("job.json")
+    stay = snapshot["units"][3]
+    assert stay["previous_scene"] == "look" and stay["depends_on"] == ["look"]
+    finished = ["open.mp4", "look.mp4", "detail.mp4"]
+    assert preceding(snapshot, stay, finished) == "look.mp4"
+
+
+def test_a_new_start_may_not_silently_reset_the_scene(doc):
+    doc["shots"][2]["start"] = {"show": "robot in a new pose"}
+    with pytest.raises(ValueError, match="throws away where look ended"):
+        compiled(doc)
+    doc["shots"][2]["start"]["cut"] = True
+    assert compiled(doc)[1][2]["continued"] is None
+
+
+def test_previous_scene_has_to_come_earlier(doc):
+    loaded, shots, _ = compiled(doc)
+    v4 = scenario(loaded, shots, frames(orders(loaded, shots)))
+    v4["scenes"][2]["previous_scene"] = "stay"
+    write("job.json", v4)
+    with pytest.raises(ValueError, match="an earlier scene"):
+        plan("job.json")
+
+
 def test_unscripted_voices(doc):
     doc["shots"][0]["allow_unscripted"] = True
     loaded, shots, _ = compiled(doc)
@@ -173,7 +212,7 @@ def test_look_replaces_picture_and_speaker(doc):
         (("shots", 0, "beats", 0, "change"), {"lamp": "on"}, "not a prop"),
         (("shots", 0, "cast"), ["bird"], "speaker robot"),
         (("shots", 0, "wear"), {"bird": "red"}, "no look"),
-        (("shots", 1, "setup"), "close", "change of setup"),
+        (("shots", 1, "setup"), "close", "this setup is new"),
         (("shots", 1, "id"), "open", "duplicate"),
         (("shots", 1, "beats", 0, "seconds"), 20, None),
         (("shots", 2, "check", 0, "at"), 60, "outside the shot"),

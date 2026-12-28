@@ -136,6 +136,13 @@ def media_key(unit, request, cache, variant):
     )
 
 
+def preceding(snapshot, unit, outputs):
+    """Return the finished scene this one goes on from."""
+    if "previous_scene" not in unit:
+        return outputs[-1]
+    return outputs[[u["id"] for u in snapshot["units"]].index(unit["previous_scene"])]
+
+
 def render_unit(
     snapshot,
     folder,
@@ -154,7 +161,7 @@ def render_unit(
         finish["source"] = str(master)
     elif request:
         if unit["previous_frame"]:
-            previous = outputs[-1]
+            previous = preceding(snapshot, unit, outputs)
             index = int(postprocessing.media.probe(previous)[1]["nb_frames"]) - 1
             frame = boundary_image(shared, previous, index)
             request = dict(
@@ -243,7 +250,7 @@ def render_unit(
         if warning.exists():
             result.setdefault("alignment", []).append(read(warning))
     predecessor = (
-        outputs[-1]
+        preceding(snapshot, unit, outputs)
         if unit["previous_frame"] and not unit.get("expected", {}).get("changes")
         else None
     )

@@ -200,12 +200,30 @@
             "type": "object",
             "description": "Cut a closer camera out of the place picture, or out of the set of another setup.",
             "additionalProperties": false,
-            "required": ["left", "top", "width"],
+            "required": [
+              "left",
+              "top",
+              "width"
+            ],
             "properties": {
-              "of": { "$ref": "#/$defs/text" },
-              "left": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
-              "top": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
-              "width": { "type": "number", "minimum": 0.2, "maximum": 1 }
+              "of": {
+                "$ref": "#/$defs/text"
+              },
+              "left": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "top": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.2,
+                "maximum": 1
+              }
             }
           },
           "picture": {
@@ -325,6 +343,10 @@
                     }
                   }
                 }
+              },
+              "cut": {
+                "const": true,
+                "description": "Start afresh although this setup was used before: time has passed."
               }
             },
             "oneOf": [
@@ -343,7 +365,8 @@
                   ]
                 }
               }
-            ]
+            ],
+            "description": "First picture. Leave it out to go on from the last frame of the latest shot with this setup."
           },
           "end": {
             "type": "object",
@@ -409,7 +432,9 @@
               }
             ]
           },
-          "allow_unscripted": { "type": "boolean" },
+          "allow_unscripted": {
+            "type": "boolean"
+          },
           "beats": {
             "type": "array",
             "minItems": 1,

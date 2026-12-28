@@ -179,6 +179,11 @@ def unit(doc, scene, path, assets, files):
         **({"continuations": clips[1:]} if request and len(clips) > 1 else {}),
         finish=finish,
         previous_frame=scene.get("previous_frame", False),
+        **(
+            {"previous_scene": scene["previous_scene"]}
+            if "previous_scene" in scene
+            else {}
+        ),
         transition=scene.get("transition", "cut"),
     )
 
@@ -358,7 +363,18 @@ def plan(path):
                     if len(units) + 1 == len(doc["scenes"])
                     else start + round(frame * rate / fps),
                 ]
-            item["depends_on"] = [units[-1]["id"]] if item["previous_frame"] else []
+            source = item.get("previous_scene")
+            if source and (
+                not item["previous_frame"] or source not in {u["id"] for u in units}
+            ):
+                raise ValueError(
+                    "previous_scene needs previous_frame and an earlier scene"
+                )
+            if source and source == units[-1]["id"]:
+                del item["previous_scene"]
+            item["depends_on"] = (
+                [source or units[-1]["id"]] if item["previous_frame"] else []
+            )
             units.append(item)
         except KeyError as exc:
             raise ValueError(

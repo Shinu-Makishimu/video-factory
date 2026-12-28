@@ -195,7 +195,7 @@
         "mechanic"
       ],
       "start": {
-        "show": "the mechanic alone, head and shoulders, facing the camera, lips closed",
+        "cut": true, "show": "the mechanic alone, head and shoulders, facing the camera, lips closed",
         "check": [
           {
             "ask": "How many people are in the picture?",
