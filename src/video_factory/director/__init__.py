@@ -308,6 +308,7 @@ def review(doc):
             if source and (
                 source not in {f"{k}.{e}" for k, v in seen.items() for e in v}
                 and not (key == "end" and source == name + ".start" and start)
+                and source != f"set.{shot.get('setup')}"
             ):
                 problems.append(
                     where + f"{key}.from names no earlier keyframe {source}"

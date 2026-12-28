@@ -340,7 +340,7 @@
               },
               "from": {
                 "$ref": "#/$defs/text",
-                "description": "Keyframe to edit, as SHOT.start or SHOT.end. Default: the empty set for a start, the start of the same shot for an end."
+                "description": "Keyframe to edit, as SHOT.start or SHOT.end, or the empty set of this shot, as set.SETUP. Default: the empty set for a start, the start of the same shot for an end."
               },
               "check": {
                 "type": "array",
@@ -417,7 +417,7 @@
               },
               "from": {
                 "$ref": "#/$defs/text",
-                "description": "Keyframe to edit, as SHOT.start or SHOT.end. Default: the empty set for a start, the start of the same shot for an end."
+                "description": "Keyframe to edit, as SHOT.start or SHOT.end, or the empty set of this shot, as set.SETUP. Default: the empty set for a start, the start of the same shot for an end."
               },
               "check": {
                 "type": "array",

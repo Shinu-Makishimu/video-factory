@@ -1178,3 +1178,12 @@ def test_species_names_the_character_without_clothes():
         species("one tall blue robot with a red scarf, two arms") == "tall blue robot"
     )
     assert species("old wooden puppet, green hat") == "old wooden puppet"
+
+
+def test_end_frame_may_start_from_its_own_empty_set(doc):
+    doc["shots"][0]["end"]["from"] = "set.wide"
+    loaded, shots, _ = compiled(doc)
+    assert orders(loaded, shots)["open.end"]["base"] == "set.wide"
+    doc["shots"][0]["end"]["from"] = "set.close"
+    with pytest.raises(ValueError, match="names no earlier keyframe"):
+        compiled(doc)
