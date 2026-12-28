@@ -580,6 +580,10 @@
             "additionalProperties": {
               "$ref": "#/$defs/text"
             }
+          },
+          "light": {
+            "$ref": "#/$defs/text",
+            "description": "Light of this shot when it differs from the setup, for example a sunset that begins here."
           }
         }
       }

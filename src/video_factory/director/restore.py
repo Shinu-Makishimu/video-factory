@@ -12,6 +12,7 @@ RELIT = 50
 RECOLOURED = 0.05
 ALIKE = 0.7
 SPECK = 0.04
+SAME = 0.5
 REACH = 0.12
 WIDEST = 0.8
 # Good edits keep the calmer part of the picture within 11 levels of the base.
@@ -34,6 +35,20 @@ def soft(image, sigma):
     return cv2.GaussianBlur(image, (0, 0), sigma)
 
 
+def calmed(edited, base, still, sigma):
+    """Take the sharpening of the edit back, band by band, as strong as the set shows it."""
+    result = np.zeros_like(base)
+    rest, wanted = edited, base
+    for step in (0.25, 0.5, 1, 2, 4, 8):
+        low, low_base = soft(rest, sigma * step), soft(wanted, sigma * step)
+        band, source = rest - low, (wanted - low_base)[still]
+        gain = source.std() / max(band[still].std(), 0.1)
+        result += band * float(np.clip(gain, 0.25, 1.1))
+        rest, wanted = low, low_base
+    shift = wanted[still].mean(axis=0) - rest[still].mean(axis=0)
+    return np.clip(result + rest + shift, 0, 255)
+
+
 def likeness(first, second, sigma):
     """Correlate local structure. More contrast or sharpness keeps the value high."""
     a, b = (soft(x, 1.2).mean(axis=2) for x in (first, second))
@@ -50,11 +65,16 @@ def hue(image, sigma):
     return blurred / (blurred.sum(axis=2, keepdims=True) + 45)
 
 
-def without_specks(mask):
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+def without_specks(mask, alike, wide):
+    """Drop crumbs, and areas where the edit only made the same texture stronger."""
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     areas = stats[:, cv2.CC_STAT_AREA].copy()
     areas[0] = 0
-    return (areas >= max(1, SPECK * areas.max()))[labels].astype(np.uint8)
+    keep = areas >= max(1, SPECK * areas.max())
+    total = np.maximum(np.bincount(labels.ravel(), minlength=count), 1)
+    same = np.bincount(labels.ravel(), alike.ravel(), count) / total > SAME
+    lit = np.bincount(labels.ravel(), wide.ravel(), count) / total > RELIT
+    return (keep & (lit | ~same))[labels].astype(np.uint8)
 
 
 def grown(core, weak, reach):
@@ -85,13 +105,19 @@ def restore(base_path, edited_path, target):
     # An edit also sharpens and invents fine texture. Averaged over a wider area
     # that vanishes, while a new object, another hue or a new light remains.
     wide = np.abs(soft(matched, sigma * 3) - soft(base, sigma * 3)).max(axis=2)
-    other = (likeness(base, matched, sigma * 2) < ALIKE) & (wide > SOLID)
+    alike = likeness(base, matched, sigma * 2)
+    other = (alike < ALIKE) & (wide > SOLID)
     shift = np.abs(hue(matched, sigma * 2) - hue(base, sigma * 2)).max(axis=2)
     changed = (difference > CHANGED) & (other | (shift > RECOLOURED)) | (wide > RELIT)
     changed = changed.astype(np.uint8)
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    changed = without_specks(changed)
-    changed = grown(changed, difference > FAINT, round(base.shape[1] * REACH))
+    changed = without_specks(changed, alike, wide)
+    quiet = calmed(edited, base, still, sigma)
+    left = np.abs(soft(quiet, sigma) - soft(base, sigma)).max(axis=2)
+    weak = (difference > FAINT) & (left > FAINT)
+    reach = round(base.shape[1] * REACH)
+    figure = grown(changed, weak & ((alike < 0.8) | (shift > RECOLOURED / 2)), reach)
+    changed = grown(changed, weak, reach)
     size = round(base.shape[1] / 28) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     changed = cv2.morphologyEx(changed, cv2.MORPH_CLOSE, disc)
@@ -101,6 +127,12 @@ def restore(base_path, edited_path, target):
     if redrawn or share > WIDEST:
         write_image(target, matched.astype(np.uint8))
         return None
+    # The figure keeps its contrast. The rim around it is set, as calm as the base.
+    small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (round(sigma * 4) | 1,) * 2)
+    figure = cv2.morphologyEx(figure, cv2.MORPH_CLOSE, small)
+    figure = cv2.dilate(figure, np.ones((3, 3), np.uint8))
+    inner = soft(figure.astype(np.float32), sigma * 0.6)[..., None]
     alpha = soft(changed.astype(np.float32), size / 5)[..., None]
-    write_image(target, (matched * alpha + base * (1 - alpha)).round().astype(np.uint8))
+    result = matched * inner + quiet * (1 - inner)
+    write_image(target, (result * alpha + base * (1 - alpha)).round().astype(np.uint8))
     return share

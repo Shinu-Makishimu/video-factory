@@ -60,6 +60,7 @@ video-factory direct examples/direction.json --until storyboard
 | `end` | Последний кадр. Нужен, когда важно, чем всё закончилось |
 | `beats` | События: `do`, `seconds`, `who`, `say`, `change`. Без `seconds` время считается по реплике |
 | `allow_unscripted` | Укажите `true`, если допустимы посторонние голоса, например толпа или радио. Реплики `say` по-прежнему обязательны |
+| `light` | Свет шота, если он отличается от света камеры, например начинается закат |
 | `check` | Вопросы к готовому видео, `at`: `start`, `end`, `all` или секунда |
 | `caption` | Титр: `text`, `from`, `seconds` |
 

@@ -468,8 +468,11 @@ def scenario(doc, shots, keyframes, recordings=None):
                     )
                 )
         sound = ". ".join(filter(None, [doc.get("sound"), source.get("sound")]))
+        moving = any(beat.get("camera") for beat in shot["beats"])
         keep = [
-            "Same set, same camera and same clothing for the whole take",
+            "Same set and same clothing for the whole take"
+            if moving
+            else "Same set, same camera and same clothing for the whole take",
             "Everything not mentioned stays still and keeps its shape, number and place",
             "Characters in view: "
             + (", ".join(names[n] for n in visible(doc, shot["cast"])) or "none"),
@@ -488,10 +491,16 @@ def scenario(doc, shots, keyframes, recordings=None):
             references=references,
             starting_frame={"strategy": "generated"},
             # Describing the whole place pulls a close shot away from its picture.
-            environment="the shot opens exactly on <Picture 1> and stays in its set "
-            "and framing. Show nothing of the place beyond that picture",
+            environment="the shot opens exactly on <Picture 1> and stays in its set"
+            + (
+                ", which goes on unchanged where the camera turns"
+                if moving
+                else " and framing. Show nothing of the place beyond that picture"
+            ),
             visual_style=doc["style"],
-            camera=setup["camera"],
+            camera="One unbroken take, the camera moves only as the timed actions say"
+            if moving
+            else setup["camera"],
             prompt_format="sections",
             props=shot["before"],
             actions=actions,
@@ -502,8 +511,8 @@ def scenario(doc, shots, keyframes, recordings=None):
         )
         if sound:
             scene["soundscape"] = sound
-        if "light" in setup:
-            scene["lighting"] = setup["light"]
+        if light := source.get("light", setup.get("light")):
+            scene["lighting"] = light
         if shot["continued"]:
             scene["previous_frame"] = True
             scene["previous_scene"] = shot["continued"]

@@ -167,6 +167,18 @@ def test_a_new_start_may_not_silently_reset_the_scene(doc):
     assert compiled(doc)[1][2]["continued"] is None
 
 
+def test_a_moving_camera_and_a_new_light(doc):
+    doc["setups"]["wide"]["light"] = "noon"
+    doc["shots"][1]["beats"][0]["camera"] = "circles the robot"
+    doc["shots"][1]["light"] = "noon turns into dusk"
+    loaded, shots, _ = compiled(doc)
+    still, moving, _ = scenario(loaded, shots, frames(orders(loaded, shots)))["scenes"]
+    assert still["lighting"] == "noon" and still["camera"] == "locked wide shot"
+    assert moving["lighting"] == "noon turns into dusk"
+    assert "locked" not in moving["camera"]
+    assert not any("same camera" in c for c in moving["constraints"])
+
+
 def test_previous_scene_has_to_come_earlier(doc):
     loaded, shots, _ = compiled(doc)
     v4 = scenario(loaded, shots, frames(orders(loaded, shots)))
@@ -463,6 +475,26 @@ def test_restore_keeps_limbs_that_blend_with_the_ground(tmp_path):
     result = read_image(tmp_path / "out.png")
     assert result[125, 154].min() > 72
     assert (result[:, :90] == 60).all()
+
+
+def test_restore_leaves_no_sharper_rim_around_a_figure(tmp_path):
+    wave = np.sin(np.arange(320) / 5)
+
+    def stripes(depth):
+        return np.tile((120 + depth * wave)[None, :, None], (180, 1, 3))
+
+    base = stripes(25)
+    edited = stripes(60)
+    # A figure in the middle, and far from it a floor whose texture got stronger.
+    edited[50:120, 150:190] = (0, 0, 255)
+    edited[150:172, 20:60] = base[150:172, 20:60] * 2.2 - 110
+    write_image(tmp_path / "base.png", base.astype(np.uint8))
+    write_image(tmp_path / "edited.png", edited.clip(0, 255).astype(np.uint8))
+    restore(tmp_path / "base.png", tmp_path / "edited.png", tmp_path / "out.png")
+    result = read_image(tmp_path / "out.png").astype(float)
+    assert result[85, 170, 2] > 180
+    assert np.abs(result - base)[50:120, 100:138].max() < 12
+    assert np.abs(result - base)[145:].max() < 12
 
 
 def test_restore_does_not_patch_a_set_drawn_anew(tmp_path):
