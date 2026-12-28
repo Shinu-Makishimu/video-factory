@@ -20,6 +20,7 @@ from video_factory.director import (
 from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
 from video_factory.director.overlays import artwork, composite, font_path
+from video_factory.director.props import anonymous
 from video_factory.director.restore import restore
 from video_factory.director.sheet import sheet
 from video_factory.generation import anchored, preceding
@@ -327,6 +328,23 @@ def test_prop_lint_and_opt_out(doc):
     _, shots, notes = compiled(doc)
     assert shots[1]["checks"] == second["check"]
     assert any("prop box" in n and "check_props" in n for n in notes)
+
+
+def test_prop_questions_do_not_name_characters(doc):
+    cast = ["guard", "old_man", "man"]
+    for state, expected in [
+        ("in the guard's hands", "in somebody's hands"),
+        ("beside old man", "beside somebody"),
+        ("next to the man on the desk", "next to somebody on the desk"),
+        ("in the guardroom", "in the guardroom"),
+    ]:
+        assert anonymous(state, cast) == expected
+    name = next(iter(doc["cast"]))
+    doc["props"]["box"]["starts"] = f"in the {name}'s hands"
+    doc["shots"][0].pop("end")
+    doc["shots"][0]["beats"] = [{"do": "Robot waits"}]
+    _, shots, _ = compiled(doc)
+    assert shots[0]["checks"][-1]["ask"] == "Is the box in somebody's hands?"
 
 
 def test_idle_props_are_checked_but_not_prompted(doc):

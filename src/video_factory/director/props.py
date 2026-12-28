@@ -68,6 +68,14 @@ def subject_name(look, label):
     return subject
 
 
+def anonymous(state, cast):
+    """A model that sees one frame cannot know who carries which name."""
+    for name in sorted(cast, key=len, reverse=True):
+        words = re.escape(name).replace("_", "[ _]")
+        state = re.sub(rf"\b(?:the )?{words}(?!\w)", "somebody", state, flags=re.I)
+    return state
+
+
 def shot_checks(doc, shot, required, notes):
     """Keep authored weights, even when an automatic check would be stricter."""
     source = shot["shot"]
@@ -83,8 +91,13 @@ def shot_checks(doc, shot, required, notes):
             continue
         label = re.sub(r"[-_]+", " ", name)
         subject = subject_name(doc["props"][name]["look"], label)
-        ask = f"Is the {subject} {state}?"
-        keys = [question_key(ask), question_key(f"Is the {label} {state}?")]
+        seen = anonymous(state, doc["cast"])
+        ask = f"Is the {subject} {seen}?"
+        keys = [
+            question_key(f"Is the {n} {s}?")
+            for n in (subject, label)
+            for s in (state, seen)
+        ]
         if any(
             c.get("at", "end") in ("end", "all") and question_key(c["ask"]) in keys
             for c in checks
