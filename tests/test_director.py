@@ -288,6 +288,19 @@ def test_restore_ignores_a_sharpened_texture(tmp_path):
     assert result[95, 225, 2] > 180
 
 
+def test_restore_keeps_limbs_that_blend_with_the_ground(tmp_path):
+    base = np.full((180, 320, 3), 60, np.uint8)
+    edited = base.copy()
+    edited[40:100, 140:180] = (20, 40, 200)
+    edited[100:135, 150:158] = 78
+    write_image(tmp_path / "base.png", base)
+    write_image(tmp_path / "edited.png", edited)
+    restore(tmp_path / "base.png", tmp_path / "edited.png", tmp_path / "out.png")
+    result = read_image(tmp_path / "out.png")
+    assert result[125, 154].min() > 72
+    assert (result[:, :90] == 60).all()
+
+
 def test_restore_does_not_patch_a_set_drawn_anew(tmp_path):
     rng = np.random.default_rng(2)
     for name in ("base", "edited"):

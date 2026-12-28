@@ -6,11 +6,13 @@ import numpy as np
 from video_factory.images import read_image, write_image
 
 CHANGED = 14
+FAINT = 9
 SOLID = 12
 RELIT = 50
 RECOLOURED = 0.05
 ALIKE = 0.7
 SPECK = 0.04
+REACH = 0.12
 WIDEST = 0.8
 # Good edits keep the calmer part of the picture within 11 levels of the base.
 REDRAWN = 12.5
@@ -55,6 +57,18 @@ def without_specks(mask):
     return (areas >= max(1, SPECK * areas.max()))[labels].astype(np.uint8)
 
 
+def grown(core, weak, reach):
+    """Follow weaker evidence out of the core. Limbs often blend with the ground."""
+    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    weak = cv2.morphologyEx(weak.astype(np.uint8), cv2.MORPH_OPEN, disc) | core
+    for _ in range(reach // 2):
+        wider = cv2.dilate(core, disc) & weak
+        if (wider == core).all():
+            break
+        core = wider
+    return core
+
+
 def restore(base_path, edited_path, target):
     """Save the composite. Return the changed share, or None if the set was drawn anew."""
     base = read_image(base_path).astype(np.float32)
@@ -77,6 +91,7 @@ def restore(base_path, edited_path, target):
     changed = changed.astype(np.uint8)
     changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     changed = without_specks(changed)
+    changed = grown(changed, difference > FAINT, round(base.shape[1] * REACH))
     size = round(base.shape[1] / 28) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
     changed = cv2.morphologyEx(changed, cv2.MORPH_CLOSE, disc)
