@@ -54,7 +54,8 @@ Example private configuration with paths relative to the settings file
 
 ### Interpreting the reports
 
-* English matching accepts common pronunciation and spelling variants such as “all right” and “alright”, “you” and “ya”, “want to” and “wanna”. Hesitation differences are left for review.
+* Language-specific matching lives in [speech_rules.json](../src/video_factory/qa/speech_rules.json), keyed by Whisper language code. `equivalents` lists spoken forms that count as the scripted words, `fillers` lists hesitation sounds and `reactions` lists sounds that are never removed automatically. The shared `letters` table folds spelling variants such as “ё” and “е”. Add a language there without changing code. A language without an entry compares plain words.
+* Lines that differ only by fillers or by an abandoned start before a pause, as in “We... we should go”, are left for review in any language.
 * If extra speech precedes a complete line, the worker checks for a separate first voice region and a gap of at least 180 ms. It transcribes the remaining audio again. Only a verified match permits replacing the leading region with its separated background, with up to 80 ms margin per side. `remove_prefix` gives the detected interval. Without confirmation the line stays for review. A boundary warning at the far end still blocks automatic selection of the preview.
 
 * `start` and `end` always refer to the authored interval. When Silero detects speech continuing across a pause boundary within the same scene, the line may borrow up to 600 ms of that pause. `listen_start` and `listen_end` record the actual analysis and cleanup limits. Synthesized speech stays within the authored interval. Ambiguous boundaries, including speech across a cut or two lines, defer both sides for review. Whisper inputs are limited to 30 seconds.

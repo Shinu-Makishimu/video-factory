@@ -1,13 +1,39 @@
 """Ordered speech alignment. Pure Python for both worker and factory."""
 
+import json
 import re
+import unicodedata
 from functools import lru_cache
+from pathlib import Path
+
+# Language knowledge lives in data. A language without an entry uses plain words.
+RULES = json.loads(
+    Path(__file__).with_name("speech_rules.json").read_text(encoding="utf8")
+)
+PAUSE = r"\.{2,}|[\u2026\u2013\u2014]|-(?=\s|$)"
+
+
+def normalize(text):
+    text = unicodedata.normalize("NFC", text).casefold()
+    text = text.replace("\u2019", "").replace("'", "")
+    return text.translate(str.maketrans(RULES["letters"]))
 
 
 def words(text):
-    return re.findall(
-        r"[^\W_]+", text.casefold().replace("\u2019", "").replace("'", "")
-    )
+    return re.findall(r"[^\W_]+", normalize(text))
+
+
+def language_rules(language, kind):
+    return RULES["languages"].get(language, {}).get(kind, ())
+
+
+def reactions():
+    """Every known reaction. Language detection is unreliable on such sounds."""
+    return {
+        sound
+        for rules in RULES["languages"].values()
+        for sound in rules.get("reactions", ())
+    }
 
 
 def matches(expected, heard, variants):
@@ -17,11 +43,43 @@ def matches(expected, heard, variants):
 
 
 def dialogue_words(text, language):
-    tokens = words(text)
-    if language != "en":
-        return tokens
-    expanded = {"alright": ["all", "right"], "wanna": ["want", "to"], "ya": ["you"]}
-    return [word for token in tokens for word in expanded.get(token, [token])]
+    equivalents = language_rules(language, "equivalents") or {}
+    return [
+        word for token in words(text) for word in equivalents.get(token, token).split()
+    ]
+
+
+def without_hesitation(text, language):
+    """Return the words without fillers, then also without abandoned starts.
+
+    A start is abandoned when the phrase begins again after a pause or filler.
+    Its last word may be cut short or continued, as in "I... uh... I'm".
+    """
+    fillers = language_rules(language, "fillers")
+    phrases = [[]]
+    for part in re.findall(rf"{PAUSE}|[^\W_]+", normalize(text)):
+        if part in fillers or re.fullmatch(PAUSE, part):
+            phrases.append([])
+        else:
+            phrases[-1] += dialogue_words(part, language)
+    spoken = [word for phrase in phrases for word in phrase]
+    kept = []
+    for phrase in phrases:
+        for size in range(min(len(kept), len(phrase)), 0, -1):
+            start = kept[-size:]
+            if start[:-1] == phrase[: size - 1] and phrase[size - 1].startswith(
+                start[-1]
+            ):
+                del kept[-size:]
+                break
+        kept += phrase
+    return spoken, kept
+
+
+def hesitation_only(expected, heard, language):
+    """Whether two lines differ only by fillers or an abandoned start."""
+    a, b = [without_hesitation(text, language) for text in (expected, heard)]
+    return any(x == y for x in a for y in b)
 
 
 def align(lines, spans, language, variants, recognize):

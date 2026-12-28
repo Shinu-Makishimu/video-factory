@@ -13,7 +13,13 @@ from video_factory import postprocessing, storage
 from video_factory.audio import QWEN_LANGUAGES, tts
 from video_factory.planner import dialogue_slots
 from video_factory.postprocessing import media
-from video_factory.qa.speech_chain import dialogue_words, matches, words
+from video_factory.qa.speech_chain import (
+    dialogue_words,
+    hesitation_only,
+    matches,
+    reactions,
+    words,
+)
 from video_factory.storage import digest, read, write
 
 
@@ -87,23 +93,6 @@ def name_variants(config):
     return variants
 
 
-def hesitation_only(expected, heard):
-    def clean(tokens):
-        return [x for x in tokens if x not in {"uh", "um", "erm", "er"}]
-
-    a, b = clean(expected), clean(heard)
-    if a == b:
-        return True
-    # An abandoned pronoun before its contraction, e.g. "I ... uh ... I'm".
-    return any(
-        len(x) >= 2
-        and x[0] == "i"
-        and x[1] in {"im", "ive", "ill", "id"}
-        and x[1:] == y
-        for x, y in ((a, b), (b, a))
-    )
-
-
 def verified_prefix(obs, expected, variants):
     spans = obs["spans"]
     check = obs.get("tail_check")
@@ -151,7 +140,7 @@ def classify(slot, obs, variants=None):
                 variants or {},
             ):
                 deferred = "script_language_match"
-            elif language == "en" and hesitation_only(expected, heard):
+            elif hesitation_only(slot["text"], obs["heard"], language):
                 deferred = "hesitation"
             elif len(heard) > len(expected) and matches(
                 expected, heard[-len(expected) :], variants or {}
@@ -197,6 +186,7 @@ def classify(slot, obs, variants=None):
 
 def protect_performance(rows):
     """Don't erase a real line delivered early/late or a nonverbal reaction."""
+    sounds = reactions()
     for i, row in enumerate(rows):
         heard = words(row["heard"])
         if (
@@ -205,23 +195,6 @@ def protect_performance(rows):
             or (row.get("boundary_review") and not row.get("remove_prefix"))
         ):
             continue
-        sounds = {
-            "ha",
-            "haha",
-            "hahaha",
-            "heh",
-            "oh",
-            "ah",
-            "uh",
-            "um",
-            "mmm",
-            "hmm",
-            "hm",
-            "ха",
-            "ах",
-            "хм",
-            "эм",
-        }
         if (heard and set(heard) <= sounds) or (
             row.get("text") and set(words(row["text"])) <= sounds
         ):

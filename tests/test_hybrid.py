@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from video_factory.qa import hybrid as h
-from video_factory.qa.speech_chain import align
+from video_factory.qa import speech_chain
+from video_factory.qa.speech_chain import align, dialogue_words, hesitation_only
 from video_factory.qa.speech_worker import align_scenes, listening_windows
 from video_factory.storage import digest, read, write
 
@@ -322,7 +323,7 @@ def test_speaker_language_follows_script(tmp_path, monkeypatch):
 
 @pytest.fixture(params=[0, 47.25, 600])
 def timed_review(request):
-    """Synthetic layout at several timeline offsets. Decisions must not depend on them."""
+    """Synthetic layout. Decisions must not depend on the timeline offset."""
     base = request.param
 
     def line(a, b, text, heard, spans, **extra):
@@ -703,3 +704,43 @@ def test_speech_direction_requires_bound_lines():
     directed(dialogue=[loose])
     with pytest.raises(ValueError, match="action_id"):
         directed(dialogue=[loose], speech_direction=True)
+
+
+@pytest.mark.parametrize(
+    "language, expected, heard, same",
+    [
+        ("en", "We... um... we're ready.", "We're ready.", True),
+        ("en", "We should, uh, go now.", "We should go now.", True),
+        ("ru", "Я... эм... я готов.", "Я готов.", True),
+        ("de", "Wir... wir gehen jetzt.", "Wir gehen jetzt.", True),
+        ("", "Open the... open the door.", "Open the door.", True),
+        ("de", "Er geht um acht.", "Geht acht.", False),
+        ("en", "We should go now.", "We should now.", False),
+        ("en", "Wait... open the door.", "Open the door.", False),
+        ("ru", "Я готов.", "Ты готов.", False),
+    ],
+)
+def test_hesitation_in_any_language(language, expected, heard, same):
+    assert hesitation_only(expected, heard, language) is same
+    assert hesitation_only(heard, expected, language) is same
+
+
+def test_language_rules_are_data(monkeypatch):
+    assert dialogue_words("You wanna go", "en") == ["you", "want", "to", "go"]
+    assert dialogue_words("You wanna go", "de") == ["you", "wanna", "go"]
+    rules = dict(equivalents={"foo": "bar baz"}, fillers=["zz"], reactions=["brr"])
+    monkeypatch.setitem(speech_chain.RULES["languages"], "xx", rules)
+    assert dialogue_words("Foo", "xx") == ["bar", "baz"]
+    assert hesitation_only("Open zz foo", "Open bar baz", "xx")
+    row = h.classify(windows()[0], dict(obs("Brr brr"), expected_language="xx"))
+    assert h.protect_performance([row])[0]["deferred"] == "reaction"
+
+
+def test_letter_variants_match_in_lines_and_names():
+    line = dict(windows()[1], text="Алёна всё нашла", language="Russian")
+    for text in ("Алена все нашла", "Але\u0308на все\u0308 нашла"):
+        heard = dict(obs(text, "ru"), expected_language="ru")
+        assert h.classify(line, heard)["issues"] == []
+    variants = h.name_variants({"name_variants": {"Алёна": ["Алина"]}})
+    heard = dict(obs("Алина всё нашла", "ru"), expected_language="ru")
+    assert h.classify(line, heard, variants)["issues"] == []
