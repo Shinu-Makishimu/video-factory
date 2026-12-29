@@ -5,7 +5,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::scenario::tests::sample;
+use crate::v4::tests::sample;
 
 #[derive(Debug)]
 struct File(PathBuf);
@@ -114,34 +114,31 @@ fn pictures_land_on_the_card_under_the_cursor() {
     drop_on(
         &mut harness,
         Target::Character(1),
-        &files.picture("Ева.png"),
+        &files.picture("Второй.png"),
     );
-    drop_on(
-        &mut harness,
-        Target::Background,
-        &files.picture("Комната.png"),
-    );
+    drop_on(&mut harness, Target::Background, &files.picture("Фон.png"));
     drop_on(
         &mut harness,
         Target::Character(0),
-        &files.picture("Мишка.png"),
+        &files.picture("Первый.png"),
     );
     let app = harness.state();
-    assert_eq!(picture_name(&app.characters[0]), "Мишка.png");
-    assert_eq!(picture_name(&app.characters[1]), "Ева.png");
-    assert_eq!(app.background.name, "Комната");
-    harness.state_mut().plot = "Мишка машет Еве.\nЕва говорит: «Привет»".into();
+    assert_eq!(picture_name(&app.characters[0]), "Первый.png");
+    assert_eq!(picture_name(&app.characters[1]), "Второй.png");
+    assert_eq!(app.background.name, "Фон");
+    harness.state_mut().plot = "Первый говорит.\nВторой говорит: «Реплика»".into();
     harness.run();
     shoot(&mut harness, "setup.png");
     let args = harness
         .state()
         .arguments(Task::Generate, Path::new("out"))
         .unwrap();
+    assert!(args.last().unwrap().ends_with("direction.json"));
     let options = |name| args.iter().filter(|a| *a == name).count();
     assert_eq!((options("--character"), options("--background")), (2, 1));
     assert!(
         args.iter()
-            .any(|a| a.starts_with("Ева=") && a.ends_with("Ева.png"))
+            .any(|a| a.starts_with("Второй=") && a.ends_with("Второй.png"))
     );
 }
 
@@ -154,9 +151,9 @@ fn explains_what_is_missing() {
         app.arguments(Task::Generate, out).unwrap_err(),
         "Напишите сюжет"
     );
-    app.plot = "Мишка машет".into();
+    app.plot = "Первый говорит".into();
     assert!(app.arguments(Task::Generate, out).is_ok());
-    app.characters[0].name = "Мишка".into();
+    app.characters[0].name = "Первый".into();
     assert!(
         app.arguments(Task::Generate, out)
             .unwrap_err()
@@ -168,7 +165,7 @@ fn explains_what_is_missing() {
 fn a_rewritten_plot_can_be_undone() {
     let mut harness = window();
     let app = harness.state_mut();
-    app.plot = "ну там робот".into();
+    app.plot = "ну там кто-то".into();
     let args = app.arguments(Task::Rewrite, Path::new("out")).unwrap();
     assert!(args.contains(&"--rewrite".to_owned()));
     assert!(args.last().unwrap().ends_with("rewritten.txt"));
@@ -180,7 +177,7 @@ fn a_rewritten_plot_can_be_undone() {
     assert_eq!(harness.state().plot, "Scene 1");
     shoot(&mut harness, "rewritten.png");
     click(&mut harness, "Вернуть мой текст");
-    assert_eq!(harness.state().plot, "ну там робот");
+    assert_eq!(harness.state().plot, "ну там кто-то");
     assert!(harness.state().draft.is_none());
 }
 
@@ -310,20 +307,16 @@ fn unsaved_edits_are_not_lost_silently() {
 /// Needs a model server: pass its options in WRITER_UI_ARGS, or leave it empty.
 #[test]
 #[ignore = "runs scenario-writer"]
-fn writes_a_scenario_end_to_end() {
+fn writes_a_direction_end_to_end() {
     let files = Folder::new("live");
     let mut harness = window();
     drop_on(
         &mut harness,
         Target::Character(0),
-        &files.picture("Мишка.png"),
+        &files.picture("Первый.png"),
     );
-    drop_on(
-        &mut harness,
-        Target::Background,
-        &files.picture("Комната.png"),
-    );
-    harness.state_mut().plot = "Мишка берёт цветок. Мишка говорит: «Это тебе».".into();
+    drop_on(&mut harness, Target::Background, &files.picture("Фон.png"));
+    harness.state_mut().plot = "Первый говорит: «Проверка звука».".into();
     std::fs::write(files.0.join("plot.txt"), &harness.state().plot).unwrap();
     let mut args = harness.state().arguments(Task::Generate, &files.0).unwrap();
     let extra = std::env::var("WRITER_UI_ARGS").unwrap_or_default();
@@ -336,5 +329,132 @@ fn writes_a_scenario_end_to_end() {
     assert!(!harness.state().log.is_empty());
     click(&mut harness, "Показать сценарий");
     assert!(harness.state().page == Page::Scenario);
-    harness.get_by_label_contains("Сцена 1");
+    assert!(harness.state().scenario.as_ref().unwrap().is_direction());
+    harness.get_by_label_contains("Шот 1");
+}
+
+#[test]
+fn direction_edits_are_linted_and_exported() {
+    let files = Folder::new("direction");
+    let source = files.0.join("direction.json");
+    let target = files.0.join("export");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(files.0.join("img")).unwrap();
+    let first = files.picture("img/a.png");
+    let second = files.picture("img/b.png");
+    std::fs::write(target.join("a.png"), "existing").unwrap();
+    std::fs::copy(&second, target.join("b.png")).unwrap();
+    let mut doc = crate::direction::tests::sample();
+    doc["cast"]["c"]["picture"] = json!(["img/a.png", second]);
+    std::fs::write(&source, doc.to_string()).unwrap();
+    let mut harness = window();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().ask(&ctx, Next::Open(source.clone()));
+    harness.run();
+    assert_eq!(harness.state().scenario.as_ref().unwrap().doc, doc);
+    let field = harness.get_by_label("Реплика");
+    field.focus();
+    field.type_text("!");
+    harness.run();
+    assert!(harness.state().unsaved());
+    click(&mut harness, "Сохранить правки *");
+    wait(&mut harness, |app| app.saving.is_none());
+    assert_eq!(harness.state().error, None);
+    let saved = Scenario::load(&source).unwrap();
+    assert!(
+        saved.doc["shots"][0]["beats"][1]["say"]["text"]
+            .as_str()
+            .unwrap()
+            .contains('!')
+    );
+    doc["shots"][0]["beats"][1]["say"]["text"] =
+        saved.doc["shots"][0]["beats"][1]["say"]["text"].clone();
+    assert_eq!(saved.doc, doc);
+    click(&mut harness, "Текст");
+    harness.get_by_label_contains("время по реплике");
+    let output = target.join("out.json");
+    harness.state_mut().scenario.as_mut().unwrap().doc["shots"][0]["setup"] = json!("unknown");
+    harness.state_mut().save(&ctx, &output, None);
+    wait(&mut harness, |app| app.saving.is_none());
+    assert!(
+        harness
+            .state()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("unknown setup")
+    );
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 2);
+    assert_eq!(std::fs::read(target.join("a.png")).unwrap(), b"existing");
+    assert_eq!(
+        std::fs::read(target.join("b.png")).unwrap(),
+        std::fs::read(second).unwrap()
+    );
+
+    harness.state_mut().scenario.as_mut().unwrap().doc = doc.clone();
+    harness.state_mut().save(&ctx, &output, None);
+    wait(&mut harness, |app| app.saving.is_none());
+    assert_eq!(harness.state().error, None);
+    assert_eq!(Scenario::load(&source).unwrap().doc, doc);
+    doc["cast"]["c"]["picture"] = json!(["a-2.png", "b.png"]);
+    assert_eq!(Scenario::load(&output).unwrap().doc, doc);
+    assert_eq!(
+        std::fs::read(target.join("a-2.png")).unwrap(),
+        std::fs::read(first).unwrap()
+    );
+    assert_eq!(harness.state().scenario.as_ref().unwrap().path, output);
+}
+
+#[test]
+fn existing_draft_survives_a_failed_export() {
+    let files = Folder::new("collision");
+    let source = files.0.join("direction.json");
+    let mut doc = crate::direction::tests::sample();
+    doc["places"]["p"]["picture"] = json!(files.picture("p.png"));
+    std::fs::write(&source, doc.to_string()).unwrap();
+    let folder = files.0.join("export");
+    std::fs::create_dir(&folder).unwrap();
+    let existing = folder.join("out.draft.json");
+    std::fs::write(&existing, "keep").unwrap();
+    let scenario = Scenario::load(&source).unwrap();
+    assert!(scenario.write_draft(&folder.join("out.json")).is_err());
+    assert_eq!(std::fs::read(existing).unwrap(), b"keep");
+    assert!(!folder.join("p.png").exists());
+}
+
+#[test]
+fn nested_pictures_follow_the_draft() {
+    let files = Folder::new("paths");
+    let target = files.0.join("export");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(files.0.join("img")).unwrap();
+    files.picture("img/ref.png");
+    let path = "img/ref.png";
+    let doc = json!({
+        "direction":1,
+        "cast":{"c":{"looks":{"a":{"clothing":path},"b":{"picture":[path]}}}},
+        "places":{"p":{"picture":path}},
+        "props":{"x":{"picture":path}},
+        "setups":{"s":{"picture":path,"overlays":[{"picture":path}]}},
+        "shots":[{"start":{"picture":path},"end":{"picture":path}}]
+    });
+    let input = files.0.join("in.json");
+    std::fs::write(&input, doc.to_string()).unwrap();
+    let scenario = Scenario::load(&input).unwrap();
+    let output = target.join("out.json");
+    let draft = scenario.write_draft(&output).unwrap();
+    let moved = Scenario::load(&draft.path).unwrap();
+    assert_eq!(
+        moved.doc.to_string(),
+        doc.to_string().replace(path, "ref.png")
+    );
+    assert!(target.join("ref.png").is_file());
+    draft.discard();
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    std::fs::write(&output, "other").unwrap();
+    // The save dialog has already asked about replacing the file.
+    let draft = scenario.write_draft(&output).unwrap();
+    assert_eq!(std::fs::read(&output).unwrap(), b"other");
+    draft.discard();
+    assert_eq!(std::fs::read(&output).unwrap(), b"other");
 }

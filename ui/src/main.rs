@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod direction;
 mod scenario;
+mod v4;
 mod worker;
 
 fn main() -> eframe::Result {
