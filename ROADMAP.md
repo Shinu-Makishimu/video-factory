@@ -1,5 +1,11 @@
 # Roadmap
 
+This is a test project and active work ended in December 2026. The plans below are kept as a record.
+
+## 8.3 Studio window
+
+Delivered a [browser window](docs/studio.md) for the whole factory, with a Rust server and [Playwright tests](docs/testing.md). It replaces the desktop window of the scenario writer.
+
 ## 8.2 Direction to film
 
 `video-factory direct` turns one [direction file](docs/direction.md) into a finished film: prop logic, one voice per character, a checked storyboard on a fixed set, filming between start and end keyframes, [semantic checks](docs/semantic-checks.md) with retakes, a music bed and delivery. Next, calibrate retakes on complete films and share cast libraries between episodes.

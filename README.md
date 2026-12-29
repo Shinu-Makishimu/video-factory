@@ -1,5 +1,13 @@
 # Video Factory
 
+> **This is a test project.** It explores generation done purely by LLMs. It is not a product: there are no releases, no support and no promise of stable results. Active work ended in December 2026.
+
+**What it does.** One [direction file](docs/direction.md) goes in, a finished film comes out. Everything runs on one local computer. A language model writes the direction, other models draw the storyboard, film the shots, voice them and check the result. The [studio window](docs/studio.md) covers the whole way in a browser.
+
+**What it showed.** Checks catch part of the mistakes and retakes fix some of them. Longer stories still needed manual corrections and many hours of retakes to stay consistent.
+
+**Documentation in Russian.** [Studio window](docs/studio.md) | [Direction file](docs/direction.md) | [Scenario writer](docs/scenario-writer.md) | [Tests and why Playwright](docs/testing.md)
+
 See the [7.5 continuity plan](docs/continuity-gate.md) for strict review, fresh renders and selective retries of existing runs.
 
 Use the [7.6 and 7.7 revision CLI](docs/revisions.md) to compare runs, select existing takes, protect a performance and assemble an edit offline. The [revision plan](docs/revision-workflow.md) describes the wider roadmap.
@@ -88,6 +96,8 @@ Replace RUN_ID with the 32-character identifier. Resume requires unchanged scena
 [Configuration](docs/configuration.md) | [Architecture](ARCHITECTURE.md) | [Troubleshooting](docs/troubleshooting.md) | [Dependency review](docs/dependencies.md)
 
 ## Develop
+
+The window is tested with Playwright in a real browser against a stand-in factory. [Tests](docs/testing.md) (in Russian) explains how to run them and why Playwright was chosen.
 
 Run `python -m pytest -q`, `ruff check .`, `ruff format --check .` and `python scripts/audit_tree.py`. CI uses synthetic media and mocked inference. Keep local scenarios under `private/`. Plans, logs and manifests contain prompts and resolved paths. Review every staged file before sharing. No release license has been selected.
 

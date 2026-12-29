@@ -39,16 +39,4 @@ cargo build --release --manifest-path ui/Cargo.toml
 
 ## Тесты
 
-```powershell
-cargo test --manifest-path ui/Cargo.toml
-```
-
-```powershell
-npm --prefix ui ci
-```
-
-```powershell
-npm --prefix ui test
-```
-
-Playwright проходит все экраны в Edge, скачивать браузер на Windows не нужно. Вместо моделей работает [подставная фабрика](../ui/e2e/stand_in.py), поэтому видеокарта не занята. Проверка режиссуры в тестах настоящая.
+Окно проверяет Playwright в настоящем браузере, без моделей и видеокарты. Как запустить и почему выбран он: [тесты](testing.md).
