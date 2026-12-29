@@ -106,7 +106,15 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     if until not in STAGES or not 1 <= takes <= 8 or not 0 <= retries <= 3:
         raise ValueError("Invalid stage, takes or retries")
     doc, shots, keyframes, notes = lint(path)
+    config = environment()
+    root = config["runs"]
+    folder = (
+        root
+        / "productions"
+        / f"{slug(doc['title'])}-{fingerprint(str(Path(path).resolve()))[:8]}"
+    )
     result = dict(
+        folder=str(folder),
         title=doc["title"],
         seconds=round(sum(s["frames"] for s in shots) / FPS, 2),
         shots=[
@@ -122,15 +130,8 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     )
     if until == "lint":
         return result
-    config = environment()
     if "outputs" not in config and provider is None:
         raise ValueError("Configure WanGP outputs")
-    root = config["runs"]
-    folder = (
-        root
-        / "productions"
-        / f"{slug(doc['title'])}-{fingerprint(str(Path(path).resolve()))[:8]}"
-    )
     with exclusive(config.get("lock", root / "factory.lock")), render_server():
         # The designer runs in its own process, so it goes before the WanGP server.
         samples = voices(doc, root / "voices", config) if until != "storyboard" else {}

@@ -1,21 +1,20 @@
 [package]
-name = "scenario-writer-ui"
-version = "0.1.0"
+name = "video-factory-ui"
+version = "0.2.0"
 edition = "2024"
-description = "Desktop window for scenario-writer"
+description = "Video Factory in the browser: plot, direction, storyboard, filming"
 publish = false
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-rfd = "0.18"
+axum = { version = "0.8", features = ["multipart"] }
+maud = { version = "0.27", features = ["axum"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 strip = true
-
-[dev-dependencies]
-egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
-
-[target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

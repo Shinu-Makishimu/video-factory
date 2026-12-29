@@ -1,7 +1,5 @@
 # Execution model
 
-The [proposed revision workflow](docs/revision-workflow.md) describes how to preserve authorship and take selection across runs. The execution model below describes current behavior.
-
 The [7.5 continuity workflow](docs/continuity-gate.md) wraps scene finishing and 7.3 inspection before assembly. An optional policy and fresh master variants persist in the run plan. Candidate selection precedes any dependent continuation. Same-location cut warnings remain independent of temporal repair. Historical audits read scene receipts without starting providers.
 
 The CLI accepts direction files through `direct` and v4 scenarios through the planner. Environment settings come from a separate trusted local file. A scenario cannot select an interpreter, an MCP endpoint or a shared output root.
@@ -16,6 +14,8 @@ The CLI accepts direction files through `direct` and v4 scenarios through the pl
 | `generation`, `storage` | Lock, immutable run snapshot, fingerprints, atomic JSON receipts and recovery |
 | `audio`, `postprocessing` | Speech and score requests, stage cache, effects, lip sync, mix, subtitles and encoding |
 | `assembly`, `qa` | Clip and episode assembly, master checks, decoded media analysis and review flags |
+
+`ui` is a separate Rust program that serves the studio window on the local computer. It never imports the package. It runs the same commands as a user would, one at a time, and reads their reports: `jobs` is the queue, `project` keeps drafts and old versions, `doc` edits a direction, `view` writes the pages.
 
 `schemas/` defines authoring and migration contracts. `configs/` supplies H3 defaults and a sample local environment. `examples/` contains asset-free scenarios. `tests/` and `scripts/` cover offline regression and tracked-file checks.
 
