@@ -398,7 +398,8 @@ def test_uncertain_counts(run, story):
     story["places"][0]["look"] = "A studio with people in the background"
     run([story, answer()])
     shot = read("film.json")["shots"][0]
-    assert "check" not in shot and "check" not in shot["start"]
+    assert "check" not in shot
+    assert [c["ask"] for c in shot["start"]["check"]] == ["Is the white box closed?"]
 
 
 def test_partial_entry(run, story):
@@ -407,7 +408,7 @@ def test_partial_entry(run, story):
     run([story, answer(framed=["actor", "other"], end="A figure is halfway inside.")])
     shot = read("film.json")["shots"][0]
     assert [c["at"] for c in shot["check"]] == ["start"]
-    assert "check" not in shot["end"]
+    assert [c["ask"] for c in shot["end"]["check"]] == ["Is the white box closed?"]
 
 
 def test_unseen_voice_needs_a_visible_listener(run, story):
@@ -543,7 +544,7 @@ def test_a_prop_outside_the_picture_is_not_checked(run, story):
     assert first["shot"]["props"] == [] and len(first["checks"]) == 2
     # A change is always part of the shot, whatever the model says.
     assert second["shot"]["props"] == ["item"]
-    assert second["checks"][-1]["ask"] == "Is the white box open?"
+    assert "Is the white box open?" in [c["ask"] for c in second["checks"]]
 
 
 def test_accented_latin_is_english_enough(run, story):
@@ -647,3 +648,27 @@ def test_ordinary_words_are_not_the_passage_of_time():
     assert PASSAGE.search("Она уходит. Проходит ночь.")
     assert SHIFT.search("daylight changing from morning to night")
     assert not cyrillic("A woman says: «Привет!»") and cyrillic("Она: «Hi»")
+
+
+def test_pictures_are_asked_about_props(run, story):
+    story["props"][0]["starts"] = "covered with dust"
+    story["scenes"] = [scene(beat(changes=[dict(prop="item", to="clean and shiny")]))]
+    asked = [{"ask": "Is the wall white?", "is": True, "at": "all"}]
+    run([story, answer(1, checks=asked)], source="Поворот")
+    shot = lint("film.json")[0]["shots"][0]
+    start, end = ([c["ask"] for c in shot[k]["check"]] for k in ("start", "end"))
+    assert start[1:] == ["Is the white box covered with dust?", "Is the wall white?"]
+    assert end[1:] == ["Is the white box clean and shiny?", "Is the wall white?"]
+    assert "Is the white box clean and shiny?" in [c["ask"] for c in shot["check"]]
+    assert all(c["weight"] == "prefer" for c in shot["start"]["check"][1:])
+
+
+@pytest.mark.parametrize("setup, weight", [("wide", "must"), ("side", "prefer")])
+def test_a_continued_take_must_end_with_the_right_props(run, story, setup, weight):
+    opened = beat(seconds=7, changes=[dict(prop="item", to="open")])
+    story["scenes"] = [scene(opened, beat(seconds=7))]
+    run([story, answer(1), answer(1, setup=setup)], source="Поворот")
+    first, second = lint("film.json")[1]
+    assert ("start" in second["shot"]) == (setup == "side")
+    (asked,) = [c for c in first["checks"] if c["ask"] == "Is the white box open?"]
+    assert asked["weight"] == weight
