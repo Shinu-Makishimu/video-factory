@@ -50,6 +50,19 @@ pub fn stamp() -> String {
         .to_string()
 }
 
+/// Make a new folder. Two projects of one moment never share it.
+fn free_folder(home: &Path) -> Result<String, String> {
+    let first: u128 = stamp().parse().unwrap_or(0);
+    for number in first.. {
+        match std::fs::create_dir(home.join(number.to_string())) {
+            Ok(()) => return Ok(number.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    unreachable!("the loop ends at the first free number")
+}
+
 impl Project {
     /// Only directions inside private and examples can be opened.
     pub fn open(root: &Path, id: &str) -> Result<Self, String> {
@@ -70,9 +83,10 @@ impl Project {
     }
 
     pub fn create(root: &Path, title: &str, plot: &str) -> Result<Self, String> {
-        let name = stamp();
-        let folder = root.join("private/scenarios").join(&name);
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let home = root.join("private/scenarios");
+        std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+        let name = free_folder(&home)?;
+        let folder = home.join(&name);
         let project = Self {
             id: format!("private/scenarios/{name}/direction.json"),
             file: folder.join("direction.json"),
@@ -395,6 +409,14 @@ mod tests {
         project.discard().unwrap();
         assert_eq!(project.title(), "second");
         assert_eq!(list(&root.0).len(), 1);
+    }
+
+    #[test]
+    fn projects_of_one_moment_are_apart() {
+        let root = Root::new("moment");
+        let ids: std::collections::HashSet<_> =
+            (0..50).map(|_| Project::create(&root.0, "x", "").unwrap().id).collect();
+        assert_eq!(ids.len(), 50);
     }
 
     #[test]
