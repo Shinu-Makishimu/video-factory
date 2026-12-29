@@ -11,7 +11,7 @@ from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import environment, exclusive, write
 
-from . import cast_pictures, lint, orders, portraits, scenario
+from . import cast_pictures, levels, lint, orders, portraits, scenario
 from .document import FPS, RATE, SIZES
 from .storyboard import storyboard
 from .voices import voices
@@ -37,7 +37,7 @@ def placements(shots, units):
     return result
 
 
-def score(doc, film, folder, effects=()):
+def score(doc, film, folder, effects=(), foley=()):
     """Level the assembled film. Lay one continuous music bed under it if asked."""
     music = doc.get("music", {})
     seconds, _, _, _, audio = media.info(Path(film))
@@ -51,7 +51,7 @@ def score(doc, film, folder, effects=()):
             **{k: e[k] for k in ("fade_in", "fade_out", "pan", "muffled") if k in e},
         )
         for e in effects
-    ]
+    ] + [{k: v for k, v in f.items() if k not in ("shot", "beat")} for f in foley]
     track = dict(enabled=True, fade_out=music.get("fade_out", 1.5))
     if "file" in music:
         track.update(provider="file", file=music["file"])
@@ -204,8 +204,23 @@ def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     # Raising a film of bare room tone would only amplify its noise.
     effects = placements(shots, snapshot["units"])
     result["effects"] = effects
-    if effects or "music" in doc or any("say" in b for s in shots for b in s["beats"]):
-        film = score(doc, film, folder, effects)
+    spoken = any("say" in b for s in shots for b in s["beats"])
+    sounds, muted = [], []
+    if media.info(Path(film))[4]:
+        parts = levels.segments(shots, snapshot["units"])
+        rows, speech = levels.measure(levels.samples(film), parts)
+        muted = levels.mute(rows, speech) if spoken else []
+        sounds = levels.foley(rows, doc, muted)
+        if spoken:
+            film, result["levels"] = levels.balance(film, parts, folder, doc["seed"])
+    result["foley"] = sounds
+    result["mute_beats"] = [
+        dict(shot=m["shot"], beat=m["number"])
+        for m in muted
+        if not any((f["shot"], f["beat"]) == (m["shot"], m["number"]) for f in sounds)
+    ]
+    if effects or sounds or "music" in doc or spoken:
+        film = score(doc, film, folder, effects, sounds)
     result["film"] = str(film)
     if out:
         out = Path(out)

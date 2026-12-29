@@ -210,7 +210,8 @@ def effect(folder, p, t):
         "-c:v",
         "libx264",
     )
-    return generate(folder, dict(t, video=segment, duration=d))
+    sound = generate(folder, dict(t, video=segment, duration=d))
+    return media.peaked(folder, sound, t["peak"]) if "peak" in t else sound
 
 
 def check_regions(lines, mode):

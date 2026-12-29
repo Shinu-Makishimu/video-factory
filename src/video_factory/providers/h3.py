@@ -347,6 +347,38 @@ def audio_mode(settings):
     return flags
 
 
+def without_pictures(request):
+    """Drop the reference pictures. What the first frame shows needs no portrait.
+
+    Asked for a portrait, the model sometimes puts it into the picture: as a second
+    copy of a character or together with its studio backdrop.
+    """
+    if [k for k in AUDIO_GUIDES if request["settings"].get(k)] and not request.get(
+        "kept_sha256"
+    ):
+        # A recorded voice is only accepted next to a picture.
+        return request
+
+    def plain(text):
+        text = re.sub(r"\n[^\n]* is also shown in <Picture \d+>: [^\n]*", "", text)
+        text = re.sub(r" is from <Picture \d+>: [\w-]+ - ", " is ", text)
+        return re.sub(r",? from <Picture \d+>: [\w-]+ - [^\n]*", ".", text)
+
+    prompt = plain(request["settings"]["prompt"])
+    result = dict(
+        request,
+        settings=dict(
+            request["settings"], image_refs=[], video_prompt_type="", prompt=prompt
+        ),
+    )
+    if "sound_first" in request:
+        first = request["sound_first"]
+        result["sound_first"] = dict(first, prompt=plain(first["prompt"]))
+    if "canonical_sha256" in request:
+        result["canonical_sha256"] = []
+    return result
+
+
 def check_resolved(request, settings):
     planned = request["settings"]
     audio = request.get("audio_sha256", {})

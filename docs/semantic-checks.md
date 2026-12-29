@@ -25,6 +25,15 @@ answer type. The factory compares the answer locally.
   Use a value from zero up to, but excluding, the scene duration.
 - `all` samples five evenly spaced frames including both ends. Every sample
   must pass. The result records the first failing frame and its time in seconds.
+- `[from, to]` samples four frames inside a span of seconds. The check fails when
+  at least half of them do, which suits a moving mouth.
+
+`"up_to": true` accepts any count not above `is`. `"confirm": true` asks a failed
+question again six frames away and keeps the failure only if it repeats. The
+discarded answer stays in `doubted`. `"cause": "portrait"` marks a fault that comes
+from the character pictures. If the scene also has `opening_shows_cast`, every
+following retake is generated without reference pictures. Directions set all of
+these automatically.
 
 Without a continuity policy or in report mode, failures produce warnings only.
 In strict mode, a failed `must` (default) blocks the attempt and uses the existing

@@ -120,6 +120,8 @@ def review(doc):
                     problems.append(at + "too many words for its length")
                 if say["text"] in beat["do"]:
                     problems.append(at + "keep the spoken text only in say")
+            if "sound" in beat and length < 1:
+                problems.append(at + "a sound needs at least one second")
             for unknown in sorted(set(who) - set(cast)):
                 problems.append(at + f"{unknown} is not in the shot")
             transitions = {}

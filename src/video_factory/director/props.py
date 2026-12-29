@@ -2,6 +2,8 @@
 
 import re
 
+from .document import FPS, person
+
 HIDDEN = re.compile(
     r"\b(?:off[ -]?(?:screen|camera|frame|stage)|"
     r"(?:out of|outside) (?:the )?(?:frame|view|picture|shot|sight)|"
@@ -94,6 +96,61 @@ def prop_question(doc, name, state):
         for s in (state, seen)
     }
     return f"Is the {subject} {seen}?", keys
+
+
+def cast_checks(count):
+    """Look through the whole take for faults that nobody thinks of asking about.
+
+    The video model sometimes puts a second copy of a character into the picture,
+    or the portrait itself together with its studio backdrop.
+    """
+    checks = [
+        {
+            "ask": "How many separate characters are in the picture? A character is a "
+            "person, an animal or a creature with a face. Do not count pictures on "
+            "the walls and small figurines.",
+            "is": count,
+            "up_to": True,
+        }
+    ]
+    if count:
+        checks.append(
+            {
+                "ask": "Is there a blank studio backdrop or a plain empty panel behind "
+                "a character that does not belong to the place around it?",
+                "is": False,
+            }
+        )
+    return [
+        dict(c, at="all", weight="must", confirm=True, cause="portrait") for c in checks
+    ]
+
+
+def listener_checks(doc, shot, seen):
+    """See that nobody in view mouths a line of somebody else."""
+    checks = []
+    clock = 0
+    for beat in shot["beats"]:
+        start, clock = clock, clock + beat["frames"] / FPS
+        if not (say := beat.get("say")):
+            continue
+        for name in seen:
+            if name == say["who"]:
+                continue
+            look = ", ".join(
+                p.strip()
+                for p in person(doc, shot["shot"], name)[1]["look"].split(",")[:2]
+            )
+            checks.append(
+                {
+                    "ask": f"Look at this character: {look.rstrip('.')}. Is the mouth "
+                    "open, as if speaking?",
+                    "is": False,
+                    "at": [round(start, 3), round(clock, 3)],
+                    "weight": "must",
+                }
+            )
+    return checks
 
 
 def shot_checks(doc, shot, required, notes):

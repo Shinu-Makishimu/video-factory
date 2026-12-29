@@ -15,6 +15,16 @@ def performance(visible):
     )
 
 
+def listeners(subjects, speaker):
+    """Say whose voice it is not. Otherwise the only face in view mouths the words."""
+    silent = [label for name, label in subjects.items() if name != speaker]
+    if not silent:
+        return ""
+    verb = "listen" if len(silent) > 1 else "listens"
+    # Naming a mouth would draw one onto a design that has none.
+    return f"Meanwhile {' and '.join(silent)} only {verb}, silent, with a still face."
+
+
 def compose(scene, ordered, voices, *, kept=False):
     """Describe one take as prose. Pictures and voices get stable numbered names."""
     seconds = scene["duration_seconds"]
@@ -151,6 +161,8 @@ def compose(scene, ordered, voices, *, kept=False):
                 f"{subjects.get(name, name)} (S{number}){voice}, "
                 f"{line.get('emotion', 'natural')}, {delivery}"
             )
+            if quiet := listeners(subjects, name):
+                body.append(quiet)
         elapsed = end
     # Whatever follows the last line may be read aloud: keep it short and visual.
     if line:
