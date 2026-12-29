@@ -37,6 +37,14 @@ PASSAGE = re.compile(
 )
 
 
+# These belong to the walls. The set has to show them.
+FIXED = re.compile(
+    r"\b(door|gate|window|shutter|curtain|blind|drawer|cupboard|lamp|light|switch)s?$",
+    re.I,
+)
+SMALL = {"a", "an", "the", "in", "on", "at", "of", "with", "and", "is"}
+
+
 class Rejected(ValueError):
     """A problem the model can correct."""
 
@@ -101,6 +109,42 @@ STORY = record(
         minItems=1,
     ),
 )
+
+
+def meaning(text):
+    return set(re.findall(r"\w+", text.lower())) - SMALL
+
+
+def changing_props(story, problems):
+    """Neither the look of a prop nor its place may repeat a state that will change."""
+    later = {
+        change["prop"]
+        for scene in story["scenes"]
+        for change in [
+            *scene["meanwhile"],
+            *(c for beat in scene["beats"] for c in beat["changes"]),
+        ]
+    }
+    for item in story["props"]:
+        if item["id"] not in later:
+            continue
+        noun = item["noun"].strip()
+        state = meaning(item["starts"]) - meaning(noun)
+        if state and state <= meaning(item["look"]):
+            problems.append(
+                f"props.{item['id']}.look: предмет изменится, убери из look его "
+                f"начальное состояние ({', '.join(sorted(state))}), оно уже в starts"
+            )
+        if not noun or FIXED.search(noun):
+            continue
+        for place in story["places"]:
+            if not place["picture"].strip() and re.search(
+                rf"\b{re.escape(noun)}s?\b", place["look"], re.I
+            ):
+                problems.append(
+                    f"places.{place['id']}.look: убери «{noun}», этот предмет "
+                    "меняется и уже есть в props"
+                )
 
 
 def english(problems, label, value):
@@ -232,6 +276,7 @@ def check_story(story, pictures, source):
                 f"places.{place['id']}.light: один постоянный свет. Другое время "
                 "суток опиши в light новой сцены"
             )
+    changing_props(story, problems)
     cast = {c["id"]: c for c in story["characters"]}
     unseen = {k for k, c in cast.items() if c["unseen"]}
     compiled_names = list(cast)

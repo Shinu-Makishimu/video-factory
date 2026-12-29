@@ -41,10 +41,11 @@ def orders(doc, shots):
                 refs=[],
                 base="set." + setup["relight"],
                 whole=True,
-                prompt="Change only the lighting and weather of Reference 1. New "
-                f"lighting: {setup['light']}. Keep the camera, framing, room or "
-                "landscape and every object exactly where they are. Nobody is in the "
-                f"picture. Style: {doc['style']}. No new text.",
+                relight=True,
+                prompt="Turn Reference 1 into the same place at another time. The "
+                f"light is now: {setup['light']}. Repaint the sky, the shadows and all "
+                "colours to match this light. Same camera, same objects, nobody there. "
+                f"Style: {doc['style']}. No new text.",
                 check=EMPTY,
             )
             continue

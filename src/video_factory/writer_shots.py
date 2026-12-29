@@ -53,6 +53,14 @@ def shots(count):
     )
 
 
+def dressed(noun, outfit):
+    """An outfit replaces the whole look, so it has to say who wears it."""
+    noun, outfit = noun.strip(), outfit.strip()
+    if re.search(rf"\b{re.escape(noun)}\b", outfit, re.I):
+        return outfit
+    return f"{noun} wearing {outfit}"
+
+
 def direction(story, pictures, folder, aspect, seed):
     paths = {}
     for p in pictures:
@@ -91,7 +99,8 @@ def direction(story, pictures, folder, aspect, seed):
                 entry["unseen"] = True
             if item.get("outfits"):
                 entry["looks"] = {
-                    o["id"]: dict(look=o["look"]) for o in item["outfits"]
+                    o["id"]: dict(look=dressed(item["noun"], o["look"]))
+                    for o in item["outfits"]
                 }
             if item["picture"]:
                 entry["picture"] = paths[item["picture"]]
