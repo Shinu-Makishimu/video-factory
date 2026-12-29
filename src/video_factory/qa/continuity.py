@@ -9,9 +9,15 @@ import numpy as np
 
 from video_factory.images import read_image
 from video_factory.providers.vision import frames
-from video_factory.qa import edited
+from video_factory.qa import edited, lasting
 from video_factory.qa.visual import corners
 from video_factory.storage import digest, environment, read
+
+OPENING = 0.6
+# A take on a tripod measures a zoom of 1.00 and a shift of 0.00 of the width.
+ZOOMED = 0.05
+SHIFTED = 0.03
+MATCHED = 25
 
 
 def delta(a, b):
@@ -138,6 +144,71 @@ def boundary(before, after, threshold):
         )
 
 
+def opening(picture, frame):
+    """Correlate the layout of two pictures. 1 is the same picture, 0 is unrelated."""
+    a, b = (
+        cv2.GaussianBlur(
+            cv2.resize(x, (160, 90), interpolation=cv2.INTER_AREA), (0, 0), 1.5
+        )
+        for x in (picture, frame)
+    )
+    a, b = (x.astype(float) - x.mean(axis=(0, 1)) for x in (a, b))
+    energy = float(np.sqrt((a * a).sum() * (b * b).sum()))
+    # A flat picture has no layout to compare.
+    return float((a * b).sum()) / energy if energy > a.size else 1.0
+
+
+def camera(before, after):
+    """Return zoom and shift of the set, or None when too little of it is shared."""
+    a, b = (
+        cv2.cvtColor(
+            cv2.resize(x, (768, 432), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY
+        )
+        for x in (before, after)
+    )
+    sift = cv2.SIFT_create(2500)
+    (points, first), (others, second) = (sift.detectAndCompute(x, None) for x in (a, b))
+    if first is None or second is None or len(second) < 2:
+        return None
+    pairs = [
+        near
+        for near, far in cv2.BFMatcher().knnMatch(first, second, k=2)
+        if near.distance < 0.75 * far.distance
+    ]
+    if len(pairs) < MATCHED:
+        return None
+    # The set outvotes whoever moves in front of it.
+    matrix, kept = cv2.estimateAffinePartial2D(
+        np.float32([points[x.queryIdx].pt for x in pairs]),
+        np.float32([others[x.trainIdx].pt for x in pairs]),
+        method=cv2.RANSAC,
+        ransacReprojThreshold=3,
+    )
+    if matrix is None or kept.sum() < MATCHED:
+        return None
+    centre = np.array([384, 216])
+    shift = np.hypot(*(matrix @ [*centre, 1] - centre)) / 768
+    return float(np.hypot(matrix[0, 0], matrix[1, 0])), float(shift)
+
+
+def drift(src, n):
+    """Find where a camera that must stand still has left its first framing."""
+    base = None
+    for i in sorted({min(2, n - 1), n // 8, n // 4, n // 2, 3 * n // 4, n - 1}):
+        frame = next(frames(src, i, i + 1, 1))[1]
+        if base is None:
+            base = frame
+            continue
+        moved = camera(base, frame)
+        if moved and (abs(moved[0] - 1) > ZOOMED or moved[1] > SHIFTED):
+            return dict(
+                check="camera_moved",
+                frames=[i, i + 1],
+                peak=round(max(abs(moved[0] - 1), moved[1]), 4),
+                severity="blocking",
+            )
+
+
 def assess(unit, result, src, prior, rate=None):
     """Use rate for the episode clock. Scene frames keep their own rate."""
     qa = read(result["qa"])
@@ -158,6 +229,33 @@ def assess(unit, result, src, prior, rate=None):
         )
         if finding:
             rows.append(finding)
+    start = (unit.get("request") or {}).get("settings", {}).get("image_start")
+    if start:
+        # The provider treats the picture as guidance and can leave it at once.
+        i = min(2, n - 1)
+        score = opening(read_image(start), next(frames(src, i, i + 1, 1))[1])
+        if score < OPENING:
+            rows.append(
+                dict(
+                    check="opening_lost",
+                    frames=[0, i + 1],
+                    peak=round(1 - score, 4),
+                    severity="blocking",
+                )
+            )
+    policy = None
+    if unit.get("held_camera") and (finding := drift(src, n)):
+        rows.append(finding)
+    elif (
+        unit.get("held_camera")
+        and unit.get("lasting")
+        and not unit.get("camera_moves")
+        and not cfg.get("lighting_changes")
+        and not cfg.get("cuts")
+        and n >= lasting.MIN_FRAMES
+    ):
+        policy = unit["lasting"]
+        rows.extend(lasting.inspect(src, n, policy))
     enabled = bool(cfg.get("static") and cfg.get("environment_asset"))
     if enabled:
         rows.extend(sustained(frames(src, 0, n, 1), unit, fps))
@@ -169,6 +267,7 @@ def assess(unit, result, src, prior, rate=None):
     return dict(
         incidents=rows,
         environment_checked=enabled,
+        lasting=policy,
         blocked=any(x["severity"] == "blocking" for x in rows),
     ), tail
 
@@ -231,7 +330,12 @@ def alternative(unit, attempt):
     return changed
 
 
-def eligible(original, candidate):
+def eligible(original, candidate, spoken=False):
+    """Whether a retake is no worse than the original in every measured way.
+
+    When speech is checked, a pause is no defect: a take that babbles has none.
+    People may stand still for a moment, and that is better than a blocked take.
+    """
     if (
         candidate["continuity"]["blocked"]
         or set(candidate.get("unavailable") or {})
@@ -240,8 +344,19 @@ def eligible(original, candidate):
     ):
         return False
     before, after = [read(x["qa"]) for x in (original, candidate)]
+
+    def harmless(flag):
+        # Some flags are a bare name without times.
+        if flag[0] == "silence":
+            return spoken
+        return (
+            flag[0] == "freeze"
+            and flag[2] - flag[1] <= 1
+            and original["continuity"]["blocked"]
+        )
+
     if any(before[k] != after[k] for k in ("frames", "fps", "size")) or any(
-        f not in before["flags"] for f in after["flags"]
+        f not in before["flags"] and not harmless(f) for f in after["flags"]
     ):
         return False
     if any(

@@ -47,6 +47,15 @@ video-factory render examples/short.json
 
 `doctor` checks local prerequisites and the MCP tools. `validate` and `plan` work offline. Live model validation runs immediately before submission. See the [verification record](docs/verification.md) for test limits.
 
+## Direct a film from one JSON file
+
+`video-factory direct` takes shots, cast, places and props, draws and checks a storyboard, renders every shot, retakes mistakes and assembles the film. Start with [the example](examples/direction.json) and [the guide](docs/direction.md) (in Russian).
+
+```sh
+video-factory direct examples/direction.json --until lint
+video-factory direct examples/direction.json --out films
+```
+
 ## Write a scenario from a plot
 
 `scenario-writer` turns a plot and pictures of characters and backgrounds into a validated scenario using a local Ollama model. A desktop window for it lives in `ui/` (Rust). See [the guide](docs/scenario-writer.md) (in Russian).

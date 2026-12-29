@@ -10,7 +10,7 @@ from video_factory.audio.master import measure
 from video_factory.configuration import check
 from video_factory.continuity.bible import resolve, visual_plan
 from video_factory.postprocessing.singing import validate as validate_singing
-from video_factory.providers.h3 import PROFILE, compile_clips
+from video_factory.providers.h3 import AUDIO_GUIDES, PROFILE, compile_clips
 from video_factory.storage import digest, read
 
 
@@ -60,7 +60,27 @@ def dialogue_slots(scene):
         start = end
 
 
-def unit(doc, scene, path, assets, files):
+def step_slots(scene, speech):
+    """Keep timing out of the generation request. Protect untimed speech globally."""
+    actions = scene.get("actions", [])
+    spoken = {line.get("action_id") for line in scene.get("dialogue", [])}
+    unknown = spoken - {action["id"] for action in actions}
+    start = 0
+    for action in actions:
+        end = start + action["duration_seconds"]
+        if action.get("steps"):
+            yield dict(
+                id=action["id"],
+                start=start,
+                end=end,
+                dialogue=bool(
+                    unknown or action["id"] in spoken or speech == "allow_extra"
+                ),
+            )
+        start = end
+
+
+def unit(doc, scene, path, assets, files, speech=None):
     duration = scene["duration_seconds"]
     finish = dict(version=3, **scene.get("finish", {}))
     lip = finish.get("lip_sync", {})
@@ -100,10 +120,19 @@ def unit(doc, scene, path, assets, files):
                     )
         scene["_episode"] = len(doc["scenes"]) > 1 or "soundtrack" in doc
         validate_actions(scene)
+        if not scene.get("dialogue") or speech == "allow_extra":
+            g.pop("dialogue", None)
         clips = compile_clips(scene, assets, g)
+        for clip in clips:
+            for key in AUDIO_GUIDES:
+                if voice := clip["settings"].get(key):
+                    if voice not in files:
+                        files[voice] = digest(voice)
+                    clip.setdefault("audio_sha256", {})[key] = files[voice]
         request = clips[0]
         settings = request["settings"]
-        for filename in settings["image_refs"] + [settings["image_start"]]:
+        ends = [c["settings"].get("image_end") for c in clips]
+        for filename in settings["image_refs"] + [settings["image_start"], *ends]:
             if filename:
                 with Image.open(filename) as image:
                     image.verify()
@@ -172,6 +201,16 @@ def unit(doc, scene, path, assets, files):
         **({"continuations": clips[1:]} if request and len(clips) > 1 else {}),
         finish=finish,
         previous_frame=scene.get("previous_frame", False),
+        **(
+            {"previous_scene": scene["previous_scene"]}
+            if "previous_scene" in scene
+            else {}
+        ),
+        **(
+            {"background": str(assets[scene["background"]])}
+            if "background" in scene
+            else {}
+        ),
         transition=scene.get("transition", "cut"),
     )
 
@@ -189,6 +228,19 @@ def plan(path):
     path = Path(path).resolve()
     doc = read(path)
     check(doc)
+    for name, character in doc.get("characters", {}).items():
+        if voice := character.get("voice_reference"):
+            sample = Path(voice)
+            if sample.anchor:
+                raise ValueError(f"{name}.voice_reference must be scenario-relative")
+            sample = (path.parent / sample).resolve()
+            try:
+                rate, samples = measure(sample, check_format=True)
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"{name}.voice_reference: {exc}") from exc
+            if not 2 * rate <= samples <= 15 * rate:
+                raise ValueError(f"{name}.voice_reference must be 2 to 15 seconds")
+            character["voice_reference"] = str(sample)
     master = None
     if track := doc.get("soundtrack"):
         audio = (path.parent / track["file"]).resolve()
@@ -233,6 +285,14 @@ def plan(path):
             raise ValueError(f"Duplicate ID or missing predecessor for {name}")
         ids.add(name)
         try:
+            speech = scene.pop("speech_check", None)
+            checks = scene.pop("checks", [])
+            for question in checks:
+                if isinstance(question["is"], float):
+                    question["is"] = int(question["is"])
+                at = question.get("at")
+                if isinstance(at, (int, float)) and not at < scene["duration_seconds"]:
+                    raise ValueError("Check time outside scene")
             start_frame = frame
             elapsed += scene["duration_seconds"]
             frame = round(elapsed * fps)
@@ -254,7 +314,29 @@ def plan(path):
                 expected = resolve(doc, scene, state, assets)
                 scene["_appearance"] = state.get("appearance", {}).copy()
                 scene.pop("visual", None)
-            item = unit(doc, scene, path, assets, files)
+            item = unit(doc, scene, path, assets, files, speech)
+            if (item["request"] or {}).get("sound_first"):
+                speech = "script"
+            if steps := list(step_slots(scene, speech)):
+                item["steps"] = steps
+            if scene.get("prompt_format") == "sections" and not any(
+                action.get("camera") for action in scene["actions"]
+            ):
+                item["held_camera"] = True
+                if "lasting" in scene and not any(
+                    a.get("lighting") for a in scene["actions"]
+                ):
+                    changes = any(a.get("transitions") for a in scene["actions"])
+                    item["lasting"] = "review" if changes else scene["lasting"]
+            if speech:
+                item["speech_check"] = speech
+                item["dialogue"] = scene.get("dialogue", [])
+                item["actions"] = [
+                    dict(id=a["id"], duration_seconds=a["duration_seconds"])
+                    for a in scene["actions"]
+                ]
+            if checks:
+                item["checks"] = checks
             if expected:
                 item["expected"] = expected
                 for clip in [item["request"], *item.get("continuations", [])]:
@@ -317,7 +399,20 @@ def plan(path):
                     if len(units) + 1 == len(doc["scenes"])
                     else start + round(frame * rate / fps),
                 ]
-            item["depends_on"] = [units[-1]["id"]] if item["previous_frame"] else []
+            if "background" in item and not item["previous_frame"]:
+                raise ValueError("background needs previous_frame")
+            source = item.get("previous_scene")
+            if source and (
+                not item["previous_frame"] or source not in {u["id"] for u in units}
+            ):
+                raise ValueError(
+                    "previous_scene needs previous_frame and an earlier scene"
+                )
+            if source and source == units[-1]["id"]:
+                del item["previous_scene"]
+            item["depends_on"] = (
+                [source or units[-1]["id"]] if item["previous_frame"] else []
+            )
             units.append(item)
         except KeyError as exc:
             raise ValueError(

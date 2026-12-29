@@ -4,11 +4,13 @@ from pathlib import Path
 from PIL import Image
 
 from video_factory.continuity import bindings, prompt
+from video_factory.continuity.sections import compose
 from video_factory.storage import DATA, digest, read
 
 PROFILE = read(DATA / "configs/h3.json")
 
 
+AUDIO_GUIDES = ("audio_guide", "audio_guide2", "audio_guide3")
 MIN_WINDOW = 124
 MAX_WINDOW = 481
 MAX_FRAMES = 737
@@ -124,6 +126,15 @@ def compile_clips(scene, assets, g):
     ):
         raise ValueError("speech_direction requires action_id on every line")
     needed = total + int(continued)
+    if g.get("dialogue") == "sound_first":
+        if g["mode"] != "continuous" or needed > MAX_WINDOW:
+            raise ValueError(
+                "sound_first requires a single continuous H3 window (up to 481 frames)"
+            )
+        if scene.get("prompt_format") == "sections" and any(
+            "action_id" not in line for line in scene["dialogue"]
+        ):
+            raise ValueError("sound_first sections require action_id on every line")
     windows = list(
         speech_windows(
             scene, fps, needed if needed <= MAX_WINDOW else window - 1, total
@@ -161,6 +172,7 @@ def compile_clips(scene, assets, g):
         )
         if stop < total:
             part.pop("ending_composition", None)
+            part.pop("ending_frame", None)
         if start:
             part.pop("opening_composition", None)
             part["starting_frame"] = {"strategy": "continuation"}
@@ -190,10 +202,14 @@ def compile_clips(scene, assets, g):
         clip = compile_request(part, assets, settings)
         clip.update(keep_frames=stop - start, previous_frame=bool(start or continued))
         if start:
-            clip["settings"]["prompt"] = (
-                f"Continue from <Picture 1> at scene time {start / fps:g} seconds. Times below are local. "
-                + clip["settings"]["prompt"]
-            )
+            cue = f"Continue from <Picture 1> at scene time {start / fps:g} seconds. Times below are local. "
+            current = clip["settings"]
+            if "[Shot 1] " in current["prompt"]:
+                current["prompt"] = current["prompt"].replace(
+                    "[Shot 1] ", "[Shot 1] " + cue, 1
+                )
+            else:
+                current["prompt"] = cue + current["prompt"]
         clips.append(clip)
     return clips
 
@@ -226,6 +242,9 @@ def compile_request(scene, assets, g):
     refs = [assets[r["asset"]] for _, r in ordered]
     if strategy == "reference_only" and not refs:
         raise ValueError("References required without a supplied start")
+    ending = scene.get("ending_frame")
+    if ending and strategy == "reference_only":
+        raise ValueError("An ending frame needs a starting picture")
     resolution = f"{width}x{height}"
     opening = None
     if strategy == "generated":
@@ -256,6 +275,22 @@ def compile_request(scene, assets, g):
                 + scene.get("constraints", [])
             ),
         )
+    lines = [a["_speech"] for a in scene["actions"] if "_speech" in a]
+    speakers = dict.fromkeys(
+        line["speaker"] for line in lines or scene.get("dialogue", [])
+    )
+    voices = {
+        name: voice
+        for name in speakers
+        if (voice := scene.get("characters", {}).get(name, {}).get("voice_reference"))
+    }
+    if len(voices) > len(AUDIO_GUIDES):
+        raise ValueError("H3 accepts at most 3 voice references per clip")
+    if len(voices) > len(refs):
+        raise ValueError(
+            "H3 needs one reference image per voice reference (start and end excluded)"
+        )
+    write_prompt = compose if scene.get("prompt_format") == "sections" else prompt
     settings = dict(
         PROFILE["settings"],
         model_type=g["model"],
@@ -270,26 +305,80 @@ def compile_request(scene, assets, g):
         image_start=assets[start["asset"]] if strategy == "provided" else None,
         image_prompt_type="" if strategy == "reference_only" else "S",
         video_prompt_type="I" if refs else "",
-        prompt=prompt(scene, ordered),
+        prompt=write_prompt(scene, ordered, voices),
     )
+    if voices:
+        settings.update(zip(AUDIO_GUIDES, voices.values()))
+        settings["audio_prompt_type"] = "ABD"[: len(voices)]
+    if ending:
+        settings.update(image_end=assets[ending["asset"]], image_prompt_type="SE")
     validate_timing(settings, g["mode"])
-    return dict(
+    request = dict(
         settings=settings,
         opening=opening,
         mode=g["mode"],
         native_audio=g["native_audio"],
     )
+    if g.get("dialogue") == "sound_first":
+        request["sound_first"] = dict(
+            prompt=write_prompt(scene, ordered, voices, kept=True),
+            limit=g.get("draft_limit", 6),
+            seed=g["seed"],
+        )
+    return request
+
+
+def audio_mode(settings):
+    flags = settings.get("audio_prompt_type", "")
+    if any(
+        k.startswith("audio_guide") and k not in AUDIO_GUIDES and v
+        for k, v in settings.items()
+    ):
+        raise ValueError("Unexpected audio guide")
+    guides = [k for k in AUDIO_GUIDES if settings.get(k)]
+    if flags == "AS":
+        if (
+            guides != ["audio_guide"]
+            or Path(settings["audio_guide"]).suffix.lower() != ".wav"
+        ):
+            raise ValueError("AS requires exactly one WAV audio_guide")
+    elif flags != "ABD"[: len(guides)] or guides != list(AUDIO_GUIDES[: len(guides)]):
+        raise ValueError("Invalid audio_prompt_type or audio guides")
+    return flags
 
 
 def check_resolved(request, settings):
     planned = request["settings"]
+    audio = request.get("audio_sha256", {})
+    kept = request.get("kept_sha256")
+    flags = "AS" if kept else "ABD"[: len(audio)]
+    if kept and (
+        audio != {"audio_guide": kept}
+        or settings["prompt"] != request.get("sound_first", {}).get("prompt")
+    ):
+        raise ValueError("Changed kept audio or prompt")
+    audio_mode(settings)
+    if set(audio) != set(AUDIO_GUIDES[: len(audio)]):
+        raise ValueError("Invalid audio hashes")
+    if any(s.get("audio_prompt_type", "") != flags for s in (planned, settings)):
+        raise ValueError("Changed audio prompt type")
+    for i, key in enumerate(AUDIO_GUIDES):
+        value = settings.get(key)
+        if (
+            value != planned.get(key)
+            or bool(value) != (i < len(audio))
+            or (value and digest(value) != audio.get(key))
+        ):
+            raise ValueError("Changed audio binding " + key)
     refs = settings["image_refs"]
     start = settings.get("image_start")
-    offset = int(planned["image_prompt_type"] == "S")
-    if bool(start) != bool(offset) or (
+    if bool(start) != ("S" in planned["image_prompt_type"]) or (
         planned.get("image_start") and start != planned["image_start"]
     ):
         raise ValueError("Missing or conflicting effective opening")
+    if settings.get("image_end") != planned.get("image_end"):
+        raise ValueError("Missing or conflicting ending")
+    offset = len(planned["image_prompt_type"])
     labels = re.findall(r"<Picture (\d+)>: ([\w-]+) - ", settings["prompt"])
     if (
         refs != planned["image_refs"]
@@ -328,14 +417,22 @@ def located(value, root):
     return Path(value).resolve()
 
 
+def whole_prompt(settings):
+    """Every other provider mode cuts the prompt at line breaks and drops the rest."""
+    kind = settings.get("multi_prompts_gen_type", "FG")
+    if kind != "FG" and "\n" in settings.get("prompt", "").strip():
+        raise ValueError(f"Prompt mode {kind} would film only the first line")
+
+
 def preflight(report, settings, mode, root=None):
     validate_timing(settings, mode)
+    whole_prompt(settings)
     tasks = report.get("tasks", [])
     if len(tasks) != 1:
         raise ValueError("Provider preflight did not report exactly one task")
     task = tasks[0]
     effective = task.get("settings", {})
-    for key in ("image_refs", "image_start"):
+    for key in ("image_refs", "image_start", "image_end"):
         if key in effective and located(effective[key], root) != located(
             settings.get(key), root
         ):
@@ -353,10 +450,41 @@ def preflight(report, settings, mode, root=None):
         "sliding_window_overlap",
         "video_prompt_type",
         "image_prompt_type",
+        "multi_prompts_gen_type",
     ):
         if effective.get(key) != settings.get(key):
             raise ValueError("Provider changed requested " + key)
     inputs = task.get("inputs", [])
+    flags = audio_mode(settings)
+    if any(
+        x.get("role", "").startswith("audio_guide") and x["role"] not in AUDIO_GUIDES
+        for x in inputs
+    ):
+        raise ValueError("Unexpected provider audio guide")
+    if (
+        effective.get("audio_prompt_type", "") != flags
+        or task.get("active_modes", {}).get("audio_prompt_type", flags) != flags
+    ):
+        raise ValueError("Provider changed audio_prompt_type")
+    if flags and effective.get("prompt") != settings["prompt"]:
+        raise ValueError("Provider did not report the voice reference prompt")
+    for key in AUDIO_GUIDES:
+        expected = located(settings.get(key), root)
+        reported = [
+            located(x.get("path"), root) for x in inputs if x.get("role") == key
+        ]
+        if located(effective.get(key), root) != expected or reported != (
+            [expected] if expected else []
+        ):
+            raise ValueError("Provider changed or did not report " + key)
+        if (
+            root
+            and expected
+            and expected.parent == Path(root).resolve() / "factory-inputs"
+        ):
+            if not expected.is_file() or digest(expected) != expected.stem:
+                raise ValueError("Changed staged audio binding " + key)
+    audio_mode(effective)
     if len([x for x in inputs if x.get("role") == "image_refs"]) != len(
         settings.get("image_refs") or []
     ):
@@ -365,6 +493,10 @@ def preflight(report, settings, mode, root=None):
         1 if settings.get("image_start") else 0
     ):
         raise ValueError("Provider did not report the requested start image")
+    if settings.get("image_end") and not any(
+        x.get("role") == "image_end" for x in inputs
+    ):
+        raise ValueError("Provider did not report the requested end image")
     plan = task.get("window_plan") or {}
     windows = plan.get("windows", [])
     if any(

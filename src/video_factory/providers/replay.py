@@ -4,6 +4,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from video_factory.providers.h3 import AUDIO_GUIDES, audio_mode
 from video_factory.storage import digest, read
 
 
@@ -82,9 +83,13 @@ USES = {
 def bindings(plan, actual, roles, files, outputs, image=False):
     paths = plan.get("image_refs", [])
     sent = actual.get("image_refs") or []
-    offset = int(
-        not image
-        and bool(plan.get("image_start") or plan.get("image_prompt_type") == "S")
+    offset = (
+        0
+        if image
+        else len(plan.get("image_prompt_type", "S" if plan.get("image_start") else ""))
+    )
+    sent_offset = (
+        0 if image else sum(bool(actual.get(k)) for k in ("image_start", "image_end"))
     )
     prompt = plan.get("prompt", "")
     pattern = (
@@ -124,9 +129,7 @@ def bindings(plan, actual, roles, files, outputs, image=False):
         rows.append(
             dict(
                 row,
-                number=i + 1 + int(not image and bool(actual.get("image_start")))
-                if value
-                else None,
+                number=i + 1 + sent_offset if value else None,
                 planned_number=i + 1 + offset,
                 planned_path=path,
                 role=role,
@@ -137,6 +140,30 @@ def bindings(plan, actual, roles, files, outputs, image=False):
             )
         )
     return rows
+
+
+def audio_bindings(clip, actual, recording, outputs):
+    """Compare the staged audio with the selected draft or the original voices."""
+    plan = clip["settings"]
+    expected = clip.get("audio_sha256", {})
+    flags = plan.get("audio_prompt_type", "")
+    if recording and not recording["fallback"] and "sound_first" in clip:
+        plan = dict(
+            plan, prompt=clip["sound_first"]["prompt"], audio_guide=recording["guide"]
+        )
+        expected = {"audio_guide": recording["sha256"]}
+        flags = "AS"
+    try:
+        valid = audio_mode(actual) == flags
+    except ValueError:
+        valid = False
+    rows = {}
+    for key in AUDIO_GUIDES:
+        if actual.get(key) or key in expected:
+            row = asset(actual.get(key), [plan.get(key)], outputs)
+            valid &= row["status"] == "verified" and row["sha256"] == expected.get(key)
+            rows[key] = row
+    return plan, dict(mode=flags, matches_plan=valid, guides=rows)
 
 
 def replay(entry, index, clip, roles, files, outputs):
@@ -150,7 +177,11 @@ def replay(entry, index, clip, roles, files, outputs):
     ):
         video = {}
     actual = video.get("settings", {})
-    plan = clip["settings"]
+    recording = entry.get("sound_first")
+    if raw and "sound_first" in clip:
+        root = raw.parent.parent if raw.parent.name.startswith("clip-") else raw.parent
+        recording = receipt(root / "master.json").get("sound_first", recording)
+    plan, audio = audio_bindings(clip, actual, recording, outputs)
     strategy = (
         "previous_frame"
         if clip.get("previous_frame")
@@ -170,7 +201,9 @@ def replay(entry, index, clip, roles, files, outputs):
         # Multipart boundaries live by the master. Scene boundaries are shared.
         work = raw.parent.parent if raw.parent.name.startswith("clip-") else raw.parent
         for base in (work, work.parent):
-            for path in (base / "stages" / "boundary").glob("*/latest.json"):
+            for path in (base / "stages").glob("*/*/latest.json"):
+                if path.parent.parent.name not in ("boundary", "anchored"):
+                    continue
                 saved = receipt(path)
                 if saved.get("sha256") == staged_hash(start):
                     candidates.append(saved.get("path"))
@@ -217,6 +250,7 @@ def replay(entry, index, clip, roles, files, outputs):
         planned_prompt=plan.get("prompt"),
         planned_prompt_sha256=prompt_hash(plan.get("prompt")),
         references=bindings(plan, actual, roles, files, outputs),
+        audio=audio,
     )
     if clip.get("opening"):
         settings = generated.get("settings", {})

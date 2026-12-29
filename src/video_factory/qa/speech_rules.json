@@ -3,6 +3,7 @@
   "languages": {
     "en": {
       "equivalents": {"alright": "all right", "wanna": "want to", "ya": "you"},
+      "homophones": {"too": "to", "two": "to", "their": "there", "theyre": "there", "hear": "here", "right": "write", "won": "one", "know": "no", "youre": "your", "sea": "see"},
       "fillers": ["uh", "um", "erm", "er"],
       "reactions": ["ha", "haha", "hahaha", "heh", "oh", "ah", "uh", "um", "mmm", "hmm", "hm"]
     },

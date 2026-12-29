@@ -1,6 +1,12 @@
+import re
+
+from .sections import performance
+
+
 def bindings(s):
-    offset = 1 if s["starting_frame"]["strategy"] != "reference_only" else 0
-    return list(enumerate(s["references"], 1 + offset))
+    # Providers number the start, then the end, then the ordered references.
+    offset = int(s["starting_frame"]["strategy"] != "reference_only")
+    return list(enumerate(s["references"], 1 + offset + ("ending_frame" in s)))
 
 
 def speech_direction(actions):
@@ -23,9 +29,32 @@ def speech_direction(actions):
     )
 
 
-def prompt(s, ordered=None):
+def prompt(s, ordered=None, voices=None, *, kept=False):
+    speakers = list(voices or ())
+
+    def spoken(line):
+        name = line["speaker"]
+        if kept:
+            visible = bool(s["characters"][name].get("reference_assets"))
+            return f"{name} ({line.get('emotion', 'natural')}) {performance(visible)}"
+        if name not in speakers:
+            speakers.append(name)
+        number = speakers.index(name) + 1
+        voice = (
+            f" in the voice referenced from <Audio {number}>" if name in voices else ""
+        )
+        return (
+            f"{name} ({line.get('emotion', 'natural')}) says once{voice}, "
+            f"(S{number}) <d>[{line['language']}] {line['text']}</d>"
+        )
+
     ordered = bindings(s) if ordered is None else ordered
     common = []
+    if "ending_frame" in s:
+        common.append(
+            "The shot opens on <Picture 1> and its action arrives naturally at "
+            "<Picture 2>, the final frame, in the same set and framing."
+        )
     for i, ref in ordered:
         common.append(f"<Picture {i}>: {ref['role']} - {ref['description']}.")
     for name, char in s.get("characters", {}).items():
@@ -60,7 +89,7 @@ def prompt(s, ordered=None):
         common.append("Constraints: " + "; ".join(s["constraints"]) + ".")
     if s.get("negative_instructions"):
         common.append("Avoid: " + "; ".join(s["negative_instructions"]) + ".")
-    if s.get("speech_direction"):
+    if s.get("speech_direction") and not kept:
         common.append(speech_direction(s["actions"]))
     states = dict(s.get("props", {}))
     elapsed = 0
@@ -69,10 +98,18 @@ def prompt(s, ordered=None):
         before = dict(states)
         for key, change in a.get("transitions", {}).items():
             states[key] = change["to"]
-        bits = [a["action"]]
+        action = a["action"]
+        if kept:
+            for text in (
+                line["text"] for line in s["dialogue"] if "action_id" not in line
+            ):
+                action = re.sub(r"(?<!\w)" + re.escape(text) + r"(?!\w)", "", action)
+        bits = [action]
         if line := a.get("_speech"):
             bits.append(
-                f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
+                spoken(line)
+                if voices or kept
+                else f'{line["speaker"]} ({line["language"]}, {line.get("emotion", "natural")}) says once: "{line["text"]}"'
             )
         for label, key in [
             ("Actors", "actors"),
@@ -124,5 +161,34 @@ def prompt(s, ordered=None):
     for line in s.get("dialogue", []):
         if "action_id" in line:
             continue
+        if voices or kept:
+            temporal += " " + spoken(line)
+            continue
         temporal += f" {line['speaker']} ({line['language']}, {line.get('emotion', '')}): {line['text']}"
-    return temporal
+    if not voices or kept:
+        return temporal
+    definitions = []
+    retention = []
+    for i, name in enumerate(voices, 1):
+        definitions.append(
+            f"<Audio {i}> supplies only the voice timbre for {name} (S{i}), "
+            "without copying its original words or background noise."
+        )
+        retention.append(
+            f"<Audio {i}> (heard in [Shot 1]): reference - retain only {name}'s "
+            "vocal timbre. Never copy the sample's words."
+        )
+    return "\n".join(
+        [
+            "subject_definitions:",
+            *definitions,
+            "summary:",
+            "[reference generation + audio reference] Perform the scripted dialogue.",
+            "retention_analysis:",
+            *retention,
+            "detailed_description:",
+            "[Shot 1] " + temporal,
+            "overall_soundscape: Natural ambience and the scripted voices.",
+            "non_diegetic_music: N/A",
+        ]
+    )

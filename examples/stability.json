@@ -1,0 +1,225 @@
+{
+  "direction": 1,
+  "title": "Workshop",
+  "language": "English",
+  "format": "16:9",
+  "seed": 7000,
+  "style": "photorealistic film still, soft natural light, fine grain",
+  "sound": "quiet room, no music",
+  "avoid": [
+    "background music",
+    "camera movement"
+  ],
+  "cast": {
+    "mechanic": {
+      "look": "man about 60, short grey beard, round glasses, dark blue work jacket",
+      "voice": "low rough male voice, slow and kind"
+    },
+    "client": {
+      "look": "woman about 25, long red hair, yellow raincoat",
+      "voice": "bright young female voice, lively"
+    }
+  },
+  "places": {
+    "shop": {
+      "look": "small repair workshop, wooden workbench, tool wall with hanging tools, one window on the left"
+    }
+  },
+  "props": {
+    "radio": {
+      "look": "one small green table radio with a round dial",
+      "starts": "switched off, in the client's hands"
+    }
+  },
+  "setups": {
+    "wide": {
+      "place": "shop",
+      "camera": "locked medium wide shot across the empty workbench at eye level",
+      "light": "grey daylight from the window on the left"
+    },
+    "bench": {
+      "place": "shop",
+      "camera": "locked close shot looking down at the bare wooden top of the workbench, nothing else is visible",
+      "light": "grey daylight from the left"
+    },
+    "face": {
+      "place": "shop",
+      "camera": "locked close shot at eye level, blurred tool wall behind",
+      "light": "grey daylight from the left"
+    }
+  },
+  "shots": [
+    {
+      "id": "give",
+      "setup": "wide",
+      "cast": [
+        "mechanic",
+        "client"
+      ],
+      "props": [
+        "radio"
+      ],
+      "start": {
+        "show": "the mechanic stands behind the workbench on the left, the client stands on the right and holds the green radio out to him with both hands",
+        "check": [
+          {
+            "ask": "How many people are in the picture?",
+            "is": 2
+          },
+          {
+            "ask": "Is the woman holding a radio?",
+            "is": true
+          }
+        ]
+      },
+      "end": {
+        "show": "the mechanic now holds the green radio in both hands, the client's hands are empty and lowered",
+        "check": [
+          {
+            "ask": "How many people are in the picture?",
+            "is": 2
+          },
+          {
+            "ask": "Is the man holding a radio?",
+            "is": true
+          },
+          {
+            "ask": "How many radios are in the picture?",
+            "is": 1
+          }
+        ]
+      },
+      "beats": [
+        {
+          "do": "The client passes the radio over the workbench and the mechanic takes it with both hands",
+          "seconds": 4,
+          "who": [
+            "client",
+            "mechanic"
+          ],
+          "change": {
+            "radio": "switched off, in the mechanic's hands"
+          }
+        }
+      ],
+      "check": [
+        {
+          "ask": "How many people are in the picture?",
+          "is": 2,
+          "at": "all"
+        }
+      ]
+    },
+    {
+      "id": "insert",
+      "setup": "bench",
+      "props": [
+        "radio"
+      ],
+      "start": {
+        "show": "the green radio stands on the bare workbench, its dial is dark. Nobody is in the picture",
+        "check": [
+          {
+            "ask": "How many radios are in the picture?",
+            "is": 1
+          },
+          {
+            "ask": "Is a person in the picture?",
+            "is": false
+          }
+        ]
+      },
+      "end": {
+        "show": "the round dial of the radio glows warm orange, everything else is the same",
+        "check": [
+          {
+            "ask": "Is the radio dial glowing?",
+            "is": true
+          }
+        ]
+      },
+      "beats": [
+        {
+          "do": "The round dial slowly lights up in warm orange, the radio stands still",
+          "seconds": 4,
+          "change": {
+            "radio": "switched on, on the workbench"
+          }
+        }
+      ],
+      "check": [
+        {
+          "ask": "How many radios are in the picture?",
+          "is": 1,
+          "at": "all"
+        }
+      ]
+    },
+    {
+      "id": "ask",
+      "setup": "face",
+      "cast": [
+        "client"
+      ],
+      "start": {
+        "show": "the client alone, head and shoulders, facing the camera, lips closed",
+        "check": [
+          {
+            "ask": "How many people are in the picture?",
+            "is": 1
+          }
+        ]
+      },
+      "beats": [
+        {
+          "do": "She raises her eyebrows and speaks",
+          "say": {
+            "who": "client",
+            "text": "It works again! How did you do that?",
+            "tone": "surprised"
+          }
+        }
+      ],
+      "check": [
+        {
+          "ask": "How many people are in the picture?",
+          "is": 1,
+          "at": "all"
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "setup": "face",
+      "cast": [
+        "mechanic"
+      ],
+      "start": {
+        "cut": true, "show": "the mechanic alone, head and shoulders, facing the camera, lips closed",
+        "check": [
+          {
+            "ask": "How many people are in the picture?",
+            "is": 1
+          }
+        ]
+      },
+      "beats": [
+        {
+          "do": "He smiles a little and speaks",
+          "say": {
+            "who": "mechanic",
+            "text": "I listened to it first. Most things only want that.",
+            "tone": "kind, quiet"
+          }
+        }
+      ],
+      "check": [
+        {
+          "ask": "How many people are in the picture?",
+          "is": 1,
+          "at": "all"
+        }
+      ]
+    }
+  ]
+}

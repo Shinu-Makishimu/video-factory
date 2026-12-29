@@ -8,7 +8,7 @@ from test_config import EXAMPLE
 from video_factory.cli import main
 from video_factory.generation import execute
 from video_factory.postprocessing.media import ff
-from video_factory.providers import UncertainJob
+from video_factory.providers import UncertainJob, wangp
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import digest, read, write
 
@@ -62,6 +62,25 @@ def test_unknown_submission(tmp_path):
     with pytest.raises(RuntimeError, match="Uncertain"):
         client.submit("image", {}, tmp_path, None)
     assert client.call.call_count == 3
+
+
+def test_job_of_a_dead_server_is_submitted_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(wangp, "ensure_server", lambda *a: None)
+    monkeypatch.setattr(wangp, "session", lambda endpoint: current)
+    client = WanGP({"outputs": tmp_path, "endpoint": "here"})
+    current = "first"
+    client.call = Mock(side_effect=[{"settings": {}}, {"valid": True}, TimeoutError()])
+    with pytest.raises(UncertainJob):
+        client.submit("image", {"image_refs": []}, tmp_path, None)
+    # The same server may still be working on it, an unknown one may too.
+    for current in ("first", None):
+        with pytest.raises(UncertainJob, match="Uncertain"):
+            client.submit("image", {"image_refs": []}, tmp_path, None)
+    current = "second"
+    client.call = Mock(side_effect=[{"settings": {}}, {"valid": False}])
+    with pytest.raises(ValueError, match="refused or busy"):
+        client.submit("image", {"image_refs": []}, tmp_path, None)
+    assert len(list(tmp_path.glob("image-lost-*.json"))) == 1
 
 
 def test_receipt(movie):

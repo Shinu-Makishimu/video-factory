@@ -1,0 +1,705 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Direction",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "direction",
+    "title",
+    "seed",
+    "style",
+    "setups",
+    "shots"
+  ],
+  "properties": {
+    "dialogue": {"const": "sound_first"},
+    "draft_limit": {"type": "integer", "minimum": 1},
+    "direction": {
+      "const": 1
+    },
+    "title": {
+      "$ref": "#/$defs/text"
+    },
+    "language": {
+      "$ref": "#/$defs/text"
+    },
+    "format": {
+      "enum": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ]
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2000000000
+    },
+    "style": {
+      "$ref": "#/$defs/text"
+    },
+    "sound": {
+      "$ref": "#/$defs/text"
+    },
+    "avoid": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "cast": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "look"
+        ],
+        "properties": {
+          "look": {
+            "$ref": "#/$defs/text"
+          },
+          "noun": {
+            "$ref": "#/$defs/text"
+          },
+          "voice": {
+            "$ref": "#/$defs/text"
+          },
+          "picture": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/text"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            ]
+          },
+          "match": {
+            "$ref": "#/$defs/text",
+            "description": "What to take from the picture and what to ignore"
+          },
+          "looks": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "not": {
+                "required": ["clothing", "picture"]
+              },
+              "properties": {
+                "clothing": {
+                  "$ref": "#/$defs/text",
+                  "description": "Picture of an outfit. The factory draws the character wearing it."
+                },
+                "look": {
+                  "$ref": "#/$defs/text"
+                },
+                "picture": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/text"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 3,
+                      "items": {
+                        "$ref": "#/$defs/text"
+                      }
+                    }
+                  ]
+                },
+                "match": {
+                  "$ref": "#/$defs/text",
+                  "description": "What to take from the picture and what to ignore"
+                }
+              }
+            },
+            "description": "Named changes of appearance. Pick one per shot with wear."
+          },
+          "voice_sample": {
+            "$ref": "#/$defs/text"
+          },
+          "unseen": {
+            "type": "boolean",
+            "description": "Heard but never shown"
+          }
+        }
+      }
+    },
+    "places": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "look"
+        ],
+        "properties": {
+          "look": {
+            "$ref": "#/$defs/text"
+          },
+          "picture": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "props": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "look",
+          "starts"
+        ],
+        "properties": {
+          "noun": {
+            "$ref": "#/$defs/text"
+          },
+          "look": {
+            "$ref": "#/$defs/text"
+          },
+          "picture": {
+            "$ref": "#/$defs/text"
+          },
+          "starts": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "setups": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "place",
+          "camera"
+        ],
+        "properties": {
+          "place": {
+            "$ref": "#/$defs/text"
+          },
+          "camera": {
+            "$ref": "#/$defs/text"
+          },
+          "light": {
+            "$ref": "#/$defs/text"
+          },
+          "overlays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/overlay"
+            }
+          },
+          "crop": {
+            "type": "object",
+            "description": "Cut a closer camera out of the place picture, or out of the set of another setup.",
+            "additionalProperties": false,
+            "required": [
+              "left",
+              "top",
+              "width"
+            ],
+            "properties": {
+              "of": {
+                "$ref": "#/$defs/text"
+              },
+              "left": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "top": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.2,
+                "maximum": 1
+              }
+            }
+          },
+          "picture": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      },
+      "minProperties": 1
+    },
+    "music": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/text"
+        },
+        "prompt": {
+          "$ref": "#/$defs/text"
+        },
+        "level": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "fade_out": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "required": [
+            "prompt"
+          ]
+        }
+      ]
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "setup",
+          "beats"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/text",
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "setup": {
+            "$ref": "#/$defs/text"
+          },
+          "cast": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "props": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "start": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cast": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/text"
+                },
+                "description": "Who is in this picture, when others of the shot come later or have left. Default: everybody of the shot."
+              },
+              "show": {
+                "$ref": "#/$defs/text"
+              },
+              "picture": {
+                "$ref": "#/$defs/text"
+              },
+              "from": {
+                "$ref": "#/$defs/text",
+                "description": "Keyframe to edit, as SHOT.start or SHOT.end, or the empty set of this shot, as set.SETUP. Default: the empty set for a start, the start of the same shot for an end."
+              },
+              "check": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ask",
+                    "is"
+                  ],
+                  "properties": {
+                    "ask": {
+                      "$ref": "#/$defs/text"
+                    },
+                    "is": {
+                      "type": [
+                        "boolean",
+                        "integer"
+                      ],
+                      "minimum": 0,
+                      "maximum": 99
+                    },
+                    "weight": {
+                      "enum": [
+                        "must",
+                        "prefer"
+                      ]
+                    }
+                  }
+                }
+              },
+              "cut": {
+                "const": true,
+                "description": "Start afresh although this setup was used before: time has passed."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "show"
+                ]
+              },
+              {
+                "required": [
+                  "picture"
+                ],
+                "not": {
+                  "required": [
+                    "from"
+                  ]
+                }
+              }
+            ],
+            "description": "First picture. Leave it out to go on from the last frame of the latest shot with this setup."
+          },
+          "end": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cast": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/text"
+                },
+                "description": "Who is in this picture, when others of the shot come later or have left. Default: everybody of the shot."
+              },
+              "show": {
+                "$ref": "#/$defs/text"
+              },
+              "picture": {
+                "$ref": "#/$defs/text"
+              },
+              "from": {
+                "$ref": "#/$defs/text",
+                "description": "Keyframe to edit, as SHOT.start or SHOT.end, or the empty set of this shot, as set.SETUP. Default: the empty set for a start, the start of the same shot for an end."
+              },
+              "check": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ask",
+                    "is"
+                  ],
+                  "properties": {
+                    "ask": {
+                      "$ref": "#/$defs/text"
+                    },
+                    "is": {
+                      "type": [
+                        "boolean",
+                        "integer"
+                      ],
+                      "minimum": 0,
+                      "maximum": 99
+                    },
+                    "weight": {
+                      "enum": [
+                        "must",
+                        "prefer"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "show"
+                ]
+              },
+              {
+                "required": [
+                  "picture"
+                ],
+                "not": {
+                  "required": [
+                    "from"
+                  ]
+                }
+              }
+            ]
+          },
+          "check_props": {
+            "type": "boolean",
+            "default": true,
+            "description": "Ask about visible prop states on the last frame of the take."
+          },
+          "set_change": {
+            "type": "boolean"
+          },
+          "allow_unscripted": {
+            "type": "boolean"
+          },
+          "beats": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "do"
+              ],
+              "properties": {
+                "do": {
+                  "$ref": "#/$defs/text"
+                },
+                "seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 20
+                },
+                "who": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/text"
+                  }
+                },
+                "feel": {
+                  "$ref": "#/$defs/text"
+                },
+                "steps": {
+                  "type": "boolean"
+                },
+                "camera": {
+                  "$ref": "#/$defs/text"
+                },
+                "say": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "who",
+                    "text"
+                  ],
+                  "properties": {
+                    "who": {
+                      "$ref": "#/$defs/text"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/text"
+                    },
+                    "tone": {
+                      "$ref": "#/$defs/text"
+                    }
+                  }
+                },
+                "change": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "$ref": "#/$defs/text"
+                  }
+                }
+              }
+            }
+          },
+          "keep": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "sound": {
+            "$ref": "#/$defs/text"
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "at"],
+              "properties": {
+                "file": {"$ref": "#/$defs/text"},
+                "at": {"type": "number", "minimum": 0, "maximum": 600},
+                "beat": {"type": "integer", "minimum": 1},
+                "gain_db": {"type": "number", "minimum": -96, "maximum": 24},
+                "fade_in": {"type": "number", "minimum": 0, "maximum": 600},
+                "fade_out": {"type": "number", "minimum": 0, "maximum": 600},
+                "muffled": {"type": "boolean"},
+                "pan": {"type": "number", "minimum": -1, "maximum": 1}
+              }
+            }
+          },
+          "check": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ask",
+                "is"
+              ],
+              "properties": {
+                "ask": {
+                  "$ref": "#/$defs/text"
+                },
+                "is": {
+                  "type": [
+                    "boolean",
+                    "integer"
+                  ],
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "weight": {
+                  "enum": [
+                    "must",
+                    "prefer"
+                  ]
+                },
+                "at": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "start",
+                        "end",
+                        "all"
+                      ]
+                    },
+                    {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000000000
+          },
+          "caption": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "$ref": "#/$defs/text"
+              },
+              "from": {
+                "type": "number",
+                "minimum": 0
+              },
+              "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "wear": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "light": {
+            "$ref": "#/$defs/text",
+            "description": "Light of this shot when it differs from the setup, for example a sunset that begins here."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "overlay": {
+      "type": "object",
+      "required": ["at"],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"$ref": "#/$defs/fraction"}
+          }
+        },
+        "picture": {"$ref": "#/$defs/text"},
+        "cut_white": {"type": "boolean"},
+        "text": {"$ref": "#/$defs/text"},
+        "font": {"$ref": "#/$defs/text"},
+        "colour": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+        "surface": {"enum": ["paint", "object"]},
+        "opacity": {"$ref": "#/$defs/fraction"},
+        "wear": {"$ref": "#/$defs/fraction"}
+      },
+      "oneOf": [
+        {"required": ["picture"]},
+        {"required": ["text"]}
+      ],
+      "dependentRequired": {
+        "cut_white": ["picture"],
+        "font": ["text"],
+        "colour": ["text"]
+      }
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  }
+}

@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -17,7 +18,7 @@ _scope = ContextVar("render_server", default=None)
 def render_server():
     # Ripple and scene generation can construct separate clients in one run.
     with ExitStack() as stack:
-        token = _scope.set((stack, set()))
+        token = _scope.set((stack, {}))
         try:
             yield
         finally:
@@ -58,6 +59,12 @@ def _listening(host, port):
         return False
 
 
+def session(endpoint):
+    """Name the server started by this run. Someone else's server has no name."""
+    scope = _scope.get()
+    return scope[1].get(endpoint) if scope else None
+
+
 def ensure_server(config, rpc):
     scope = _scope.get()
     if scope is None:
@@ -78,7 +85,7 @@ def ensure_server(config, rpc):
         return
     port = url.port or 80
     if _listening(url.hostname, port):
-        ready.add(endpoint)
+        ready[endpoint] = None
         return
     if not {"python", "wan", "outputs"} <= config.keys():
         raise RuntimeError(
@@ -129,7 +136,7 @@ def ensure_server(config, rpc):
             )
             if missing:
                 raise RuntimeError(f"WanGP missing tools {sorted(missing)}. See {log}")
-            ready.add(endpoint)
+            ready[endpoint] = uuid.uuid4().hex
             return
         time.sleep(0.5)
     raise TimeoutError(f"WanGP startup timed out. See {log}")

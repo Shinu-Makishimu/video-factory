@@ -108,6 +108,14 @@ def main(argv=None):
             p.add_argument("--temporal", choices=["report", "preview"])
         if name == "migrate":
             p.add_argument("target", type=Path)
+    direct_parser = subs.add_parser("direct", help="Turn a direction file into a film")
+    direct_parser.add_argument("direction", type=Path)
+    direct_parser.add_argument(
+        "--until", choices=["lint", "storyboard", "scenario", "film"], default="film"
+    )
+    direct_parser.add_argument("--out", type=Path, help="Folder for the finished film")
+    direct_parser.add_argument("--takes", type=int, default=4, help="per keyframe")
+    direct_parser.add_argument("--retries", type=int, default=2, help="per shot")
     hybrid_parser = subs.add_parser("hybrid")
     hybrid_parser.add_argument("run_id")
     hybrid_parser.add_argument("--config", type=Path, required=True)
@@ -150,6 +158,12 @@ def main(argv=None):
     try:
         if cmd in revision_commands:
             result = dispatch(args)
+        elif cmd == "direct":
+            from video_factory.director.produce import direct
+
+            result = direct(
+                args.direction, args.until, args.out, args.takes, args.retries
+            )
         elif cmd == "doctor":
             result = doctor(args.scenario)
         elif cmd == "audit-visual":

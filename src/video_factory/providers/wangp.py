@@ -12,8 +12,8 @@ from mcp.client.streamable_http import streamablehttp_client
 from video_factory.storage import digest, read, write
 
 from . import UncertainJob
-from .h3 import PROFILE, check_resolved, preflight, validate_timing
-from .server import ensure_server
+from .h3 import AUDIO_GUIDES, PROFILE, check_resolved, preflight, validate_timing
+from .server import ensure_server, session
 
 
 async def rpc(endpoint, name=None, **arguments):
@@ -85,6 +85,13 @@ class WanGP:
         copy_once(path, dest)
         return "@outputs/" + dest.relative_to(root).as_posix()
 
+    def lost(self, record):
+        """A job dies with its server. Ours could only start on a port that was free."""
+        if record["status"] != "submitted" or not record.get("server"):
+            return False
+        ensure_server(self.config, rpc)
+        return session(self.config["endpoint"]) not in (None, record["server"])
+
     def submit(self, kind, settings, folder, mode):
         root = self.config["outputs"]
         log = folder / (kind + ".json")
@@ -92,6 +99,8 @@ class WanGP:
         if log.exists() and refused(record := read(log)):
             # The provider finished this job without output, so a new one is safe.
             log.replace(log.with_name(f"{kind}-failed-{uuid.uuid4().hex[:10]}.json"))
+        if log.exists() and self.lost(record := read(log)):
+            log.replace(log.with_name(f"{kind}-lost-{uuid.uuid4().hex[:10]}.json"))
         if log.exists():
             if record["status"] == "submitted":
                 raise UncertainJob(
@@ -109,8 +118,9 @@ class WanGP:
                 template = self.call("wangp_templates", **opening)["settings"]
                 settings = {**template, **settings}
             settings["image_refs"] = [self.stage(x) for x in settings["image_refs"]]
-            if settings.get("image_start"):
-                settings["image_start"] = self.stage(settings["image_start"])
+            for key in ("image_start", "image_end", *AUDIO_GUIDES):
+                if settings.get(key):
+                    settings[key] = self.stage(settings[key])
             if mode == "ripple":
                 settings["video_guide"] = self.stage(settings["video_guide"])
             report = self.call("wangp_validate", settings=settings, detail="full")
@@ -145,6 +155,8 @@ class WanGP:
                 request_id="factory-" + uuid.uuid4().hex,
                 settings=settings,
             )
+            if name := session(self.config.get("endpoint")):
+                record["server"] = name
             write(log, record)
             try:
                 reply = self.call(
@@ -199,8 +211,12 @@ class WanGP:
                 raise ValueError(
                     "Verify opening weights and add qwen_image to installed"
                 )
-            settings["image_start"] = str(
-                self.submit("image", dict(request["opening"]), folder, None)
-            )
+            # Drafts and retakes must all start on the same generated picture.
+            origin = Path(request.get("opening_folder", folder))
+            image = self.submit("image", dict(request["opening"]), origin, None)
+            if origin != folder:
+                copy_once(origin / "image.json", folder / "image.json")
+                copy_once(image, folder / "opening.png")
+            settings["image_start"] = str(image)
         check_resolved(request, settings)
         return self.submit("video", settings, folder, request["mode"])

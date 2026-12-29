@@ -38,6 +38,7 @@ def inputs(snap, u):
                 normalized[k] = dict(
                     s, image_refs=[snap["files"][p] for p in s["image_refs"]]
                 )
+                normalized[k].update(clip.get("audio_sha256", {}))
                 if s.get("image_start"):
                     normalized[k]["image_start"] = snap["files"][s["image_start"]]
         clips.append(normalized)
@@ -78,6 +79,8 @@ def fingerprints(snap, u, frames, samples, reviewer):
             media if finish.get("mix", {}).get("native") else None,
         ]
     )
+    if u.get("steps"):
+        audio = fp([audio, u["steps"]])
     visual = u.get("visual", {})
     picture = fp(
         [

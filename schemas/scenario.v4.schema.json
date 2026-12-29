@@ -43,6 +43,9 @@
           "appearance": {
             "$ref": "#/$defs/text"
           },
+          "voice_reference": {
+            "$ref": "#/$defs/text"
+          },
           "reference_assets": {
             "type": "array",
             "uniqueItems": true,
@@ -112,6 +115,8 @@
           "type": "integer",
           "minimum": 1
         },
+        "dialogue": {"const": "sound_first"},
+        "draft_limit": {"type": "integer", "minimum": 1},
         "window_overlap": {
           "type": "integer",
           "minimum": 1,
@@ -175,6 +180,8 @@
             "type": "integer",
             "minimum": 1
           },
+          "dialogue": {"const": "sound_first"},
+          "draft_limit": {"type": "integer", "minimum": 1},
           "window_overlap": {
             "type": "integer",
             "minimum": 1,
@@ -200,7 +207,47 @@
       "minItems": 1,
       "items": {
         "type": "object",
+        "dependentSchemas": {
+          "speech_check": { "$ref": "#/properties/scenes/items/dependentSchemas/checks" },
+          "checks": {
+            "required": ["actions", "starting_frame"],
+            "properties": {
+              "finish": {
+                "not": { "required": ["source"] },
+                "properties": {
+                  "lip_sync": { "properties": { "mode": { "not": { "const": "native" } } } }
+                }
+              }
+            }
+          }
+        },
         "properties": {
+          "checks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ask", "is"],
+              "properties": {
+                "ask": { "type": "string", "pattern": "\\S" },
+                "is": {
+                  "oneOf": [
+                    { "type": "boolean" },
+                    { "type": "integer", "minimum": 0, "maximum": 99 }
+                  ]
+                },
+                "at": {
+                  "default": "end",
+                  "oneOf": [
+                    { "enum": ["start", "end", "all"] },
+                    { "type": "number", "minimum": 0 }
+                  ]
+                },
+                "weight": { "enum": ["must", "prefer"], "default": "must" }
+              }
+            }
+          },
           "references": {
             "type": "array",
             "maxItems": 9,
@@ -287,6 +334,19 @@
               }
             ]
           },
+          "ending_frame": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset"
+            ],
+            "properties": {
+              "asset": {
+                "$ref": "#/$defs/text"
+              }
+            },
+            "description": "Picture the scene must land on. Needs a starting picture."
+          },
           "generation": {
             "type": "object",
             "properties": {
@@ -329,6 +389,8 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "dialogue": {"const": "sound_first"},
+              "draft_limit": {"type": "integer", "minimum": 1},
               "window_overlap": {
                 "type": "integer",
                 "minimum": 1,
@@ -393,6 +455,9 @@
                 "emotion": {
                   "type": "string"
                 },
+                "steps": {
+                  "type": "boolean"
+                },
                 "camera": {
                   "type": "string"
                 },
@@ -438,6 +503,15 @@
             "items": {
               "$ref": "#/$defs/text"
             }
+          },
+          "speech_check": { "enum": ["script", "allow_extra"] },
+          "prompt_format": {
+            "enum": ["plain", "sections"],
+            "description": "sections writes the six-section reference prompt documented for MiniMax H3. Default: plain."
+          },
+          "soundscape": {
+            "type": "string",
+            "description": "Ambience and physical sounds. Used by prompt_format sections."
           },
           "speech_direction": {
             "type": "boolean",
@@ -710,6 +784,8 @@
                       "type": "number",
                       "exclusiveMinimum": 0
                     },
+                    "pan": {"type": "number", "minimum": -1, "maximum": 1},
+                    "muffled": {"type": "boolean"},
                     "volume": {
                       "type": "number",
                       "minimum": 0
@@ -1188,6 +1264,17 @@
           },
           "transition": {
             "const": "cut"
+          },
+          "lasting": {
+            "enum": ["strict", "review"]
+          },
+          "background": {
+            "type": "string",
+            "description": "With previous_frame, a picture asset of the empty set seen by the same still camera. What did not move is taken from it, so that faults of the picture do not add up from scene to scene."
+          },
+          "previous_scene": {
+            "type": "string",
+            "description": "With previous_frame, the earlier scene to go on from. Default: the scene right before."
           },
           "previous_frame": {
             "type": "boolean"

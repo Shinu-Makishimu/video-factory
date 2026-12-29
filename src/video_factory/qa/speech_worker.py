@@ -8,9 +8,53 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from .speech_chain import align
+    from .speech_chain import align, once, ranked, removals, said, words
 else:
-    from speech_chain import align
+    from speech_chain import align, once, ranked, removals, said, words
+
+
+SPARSE_SECONDS = 2.5
+MIN_LETTERS_PER_SECOND = 6
+MAX_PARTS = 3
+
+
+def refine(spans, read, detect):
+    """Retry sparse readings once, grouping regions across the smaller gaps."""
+    refined, alone = [], []
+    for span, text in zip(spans, read(spans), strict=True):
+        start, end = span
+        original = "".join(once(words(text)))
+        seconds = end - start
+        if (
+            seconds > SPARSE_SECONDS
+            and len(original) < seconds * MIN_LETTERS_PER_SECOND
+        ):
+            base = round(start * 16000)
+            regions = detect(base, round(end * 16000))
+            gaps = sorted(
+                (
+                    (left["end"], right["start"])
+                    for left, right in zip(regions, regions[1:])
+                    if left["end"] < right["start"]
+                ),
+                key=lambda gap: gap[1] - gap[0],
+                reverse=True,
+            )[: MAX_PARTS - 1]
+            if gaps:
+                parts = []
+                a = start
+                for left, right in sorted(gaps):
+                    parts.append([a, (base + left) / 16000])
+                    a = (base + right) / 16000
+                parts.append([a, end])
+                readings = read(parts)
+                if any("".join(once(words(t))) not in original for t in readings):
+                    refined.extend(parts)
+                    alone.extend(readings)
+                    continue
+        refined.append(span)
+        alone.append(text)
+    return refined, alone
 
 
 def samples(path, rate, channels):
@@ -124,9 +168,8 @@ def listen(spec, device):
         audio, vad, min_speech_duration_ms=160, speech_pad_ms=30
     )
     windows = listening_windows(spec["slots"], regions)
-    model = recognizer(Path(spec["model"]), device)
-    if not model.is_multilingual:
-        raise ValueError("Hybrid requires multilingual Whisper")
+    gate = spec.get("gate", False)
+    model = None
 
     def decode(code, features):
         return model.decode(
@@ -134,7 +177,7 @@ def listen(spec, device):
             whisper.DecodingOptions(
                 language=code,
                 without_timestamps=True,
-                fp16=device.type == "cuda",
+                fp16=False,
                 sample_len=160,
             ),
         )
@@ -157,18 +200,34 @@ def listen(spec, device):
             expected_language=TO_LANGUAGE_CODE.get(wanted, wanted),
         )
         results.append(result)
-        if not spans and not slot.get("text"):
+        if not spans and (gate or not slot.get("text")):
             continue
+        if model is None:
+            model = recognizer(Path(spec["model"]), device)
+            if not model.is_multilingual:
+                raise ValueError("Requires multilingual Whisper")
         mel = whisper.log_mel_spectrogram(
             whisper.pad_or_trim(audio[a:b]), model.dims.n_mels
         ).to(device)
-        if device.type == "cuda":
-            mel = mel.half()
+        expected = result["expected_language"]
+        if gate:
+            # Reuse the encoder output for language detection and decoding.
+            features = model.encoder(mel.unsqueeze(0))[0]
+            lang = expected
+            if not lang:
+                _, probs = model.detect_language(features)
+                lang = max(probs, key=probs.get)
+            decoded = decode(lang, features)
+            result.update(
+                heard=decoded.text,
+                language=lang,
+                no_speech=round(decoded.no_speech_prob, 4),
+                logprob=round(decoded.avg_logprob, 4),
+            )
+            continue
         _, probs = model.detect_language(mel)
         lang = max(probs, key=probs.get)
-
         decoded = decode(lang, mel)
-        expected = result["expected_language"]
         if slot.get("text") and expected in probs and expected != lang:
             result["script_language_heard"] = decode(expected, mel).text
         # Never infer a word boundary from a gap alone. Listen again to the
@@ -205,11 +264,30 @@ def listen(spec, device):
         features = whisper.log_mel_spectrogram(
             whisper.pad_or_trim(segment), model.dims.n_mels
         ).to(device)
-        if device.type == "cuda":
-            features = features.half()
         z = decode(language, features)
         return dict(heard=z.text, no_speech=z.no_speech_prob, logprob=z.avg_logprob)
 
+    if gate:
+        if not spec.get("allow_extra"):
+            size = spec.get("batch_size", 1)
+            for slot, row in zip(spec["slots"], results, strict=True):
+                row["requested_language"] = slot.get("language", "").strip().lower()
+                row["alone"] = []
+                if spans := row["spans"]:
+                    row["spans"], row["alone"] = refine(
+                        spans,
+                        lambda parts: fragments(
+                            model, device, row["language"], audio, parts, size
+                        ),
+                        lambda a, b: get_speech_timestamps(
+                            audio[a:b],
+                            vad,
+                            min_speech_duration_ms=160,
+                            min_silence_duration_ms=64,
+                            speech_pad_ms=30,
+                        ),
+                    )
+        return results
     align_scenes(spec["slots"], results, regions, spec.get("variants", {}), recognize)
     return results
 
@@ -258,6 +336,100 @@ def align_scenes(slots, results, regions, variants, recognize):
             )
 
 
+def readings(model, device, language, parts, batch_size):
+    """Batch equal windows only. Yield in order so the first exact cut still wins."""
+    from itertools import groupby, islice
+
+    import whisper
+
+    options = whisper.DecodingOptions(
+        language=language, without_timestamps=True, fp16=False, sample_len=160
+    )
+    places = model.encoder.positional_embedding
+    for seconds, group in groupby(parts, key=lambda item: item[0]):
+        while batch := list(islice(group, batch_size)):
+            # Whisper normalizes against the maximum of the entire input tensor.
+            mels = [
+                whisper.log_mel_spectrogram(
+                    whisper.pad_or_trim(cut, seconds * 16000), model.dims.n_mels
+                )
+                for _, cut in batch
+            ]
+            try:
+                model.encoder.positional_embedding = places[: seconds * 50]
+                if len(mels) == 1:
+                    results = [model.decode(mels[0].to(device), options)]
+                else:
+                    import torch
+
+                    results = model.decode(torch.stack(mels).to(device), options)
+            finally:
+                model.encoder.positional_embedding = places
+            for result in results:
+                yield result.text
+
+
+def fragments(model, device, language, audio, spans, batch_size):
+    """Group short encoder windows by length, then restore VAD order."""
+    parts = [
+        (
+            min(30, int(end - start) + 4),
+            i,
+            audio[max(0, round((start - 0.1) * 16000)) : round(end * 16000)],
+        )
+        for i, (start, end) in enumerate(spans)
+    ]
+    if batch_size > 1:
+        parts.sort(key=lambda item: item[0])
+    alone = [None] * len(parts)
+    cuts = ((seconds, cut) for seconds, _, cut in parts)
+    texts = readings(model, device, language, cuts, batch_size)
+    for (_, i, _), text in zip(parts, texts, strict=True):
+        alone[i] = text
+    return alone
+
+
+def isolate(spec, device):
+    """Find speech whose removal leaves exactly the script."""
+    from silero_vad import get_speech_timestamps, load_silero_vad
+    from whisper.tokenizer import TO_LANGUAGE_CODE
+
+    audio = samples(spec["input"], 16000, 1)
+    regions = get_speech_timestamps(
+        audio, load_silero_vad(), min_speech_duration_ms=160, speech_pad_ms=30
+    )
+    spans = [[r["start"] / 16000, r["end"] / 16000] for r in regions]
+    script = said(spec["script"])
+    wanted = spec["language"].strip().lower()
+    language = TO_LANGUAGE_CODE.get(wanted, wanted)
+    choices = removals(spans, len(script))
+    if not choices:
+        return dict(spans=spans, remove=[], heard="")
+    model = recognizer(Path(spec["model"]), device)
+
+    def read(parts):
+        return readings(model, device, language, parts, spec.get("batch_size", 1))
+
+    if len(choices) > len(spans):
+        texts = fragments(
+            model, device, language, audio, spans, spec.get("batch_size", 1)
+        )
+        alone = [said(text) for text in texts]
+        choices = ranked(choices, spans, alone, script)
+
+    def candidates():
+        for remove in choices:
+            cut = audio.clone()
+            for start, end in remove:
+                cut[round(start * 16000) : round(end * 16000)] = 0
+            yield 30, cut
+
+    for remove, heard in zip(choices, read(candidates()), strict=True):
+        if said(heard) == script:
+            return dict(spans=spans, remove=remove, heard=heard)
+    return dict(spans=spans, remove=[], heard="")
+
+
 def separate(spec, device):
     import soundfile as sf
     import torch
@@ -301,12 +473,16 @@ if __name__ == "__main__":
     torch.set_num_threads(4)
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))
     target = torch.device(
-        job.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+        job.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
     )
+    if target.type == "cuda" and "ranges" not in job:
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
     with torch.inference_mode():
         if "ranges" in job:
             separate(job, target)
         else:
+            work = isolate if "script" in job else listen
             Path(job["output"]).write_text(
-                json.dumps(listen(job, target)), encoding="utf8"
+                json.dumps(work(job, target)), encoding="utf8"
             )

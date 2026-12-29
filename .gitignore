@@ -11,9 +11,11 @@
 # Keep project JSON local. Only shipped examples, defaults and schemas belong in Git.
 *.json
 !/examples/continuity.json
+!/examples/direction.json
 !/examples/finish.json
 !/examples/music-video.json
 !/examples/short.json
+!/examples/stability.json
 !/examples/stabilize.json
 !/configs/environment.example.json
 !/configs/h3.json
@@ -21,6 +23,7 @@
 !/schemas/scenario.v3.schema.json
 !/schemas/scenario.v4.schema.json
 !/schemas/revision.v1.schema.json
+!/schemas/direction.v1.schema.json
 !/src/video_factory/qa/speech_rules.json
 .venv/
 venv/

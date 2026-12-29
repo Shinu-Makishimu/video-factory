@@ -9,6 +9,7 @@ The CLI reads one v4 document. Environment settings come from a separate trusted
 | Package under `src/video_factory` | Responsibility |
 |---|---|
 | `cli`, `configuration` | Commands, diagnostics, JSON Schema and input migration |
+| `director` | Check an authored direction, cast voices, draw and verify the storyboard, compile v4 and deliver the film |
 | `planner`, `continuity` | Resolve assets, check timelines and state, compile ordered references and time-coded direction |
 | `providers` | H3 limits and request translation, MCP submission and local worker processes |
 | `generation`, `storage` | Lock, immutable run snapshot, fingerprints, atomic JSON receipts and recovery |
@@ -16,6 +17,10 @@ The CLI reads one v4 document. Environment settings come from a separate trusted
 | `assembly`, `qa` | Clip and episode assembly, master checks, decoded media analysis and review flags |
 
 `schemas/` defines authoring and migration contracts. `configs/` supplies H3 defaults and a sample local environment. `examples/` contains asset-free scenarios. `tests/` and `scripts/` cover offline regression and tracked-file checks.
+
+## Direction
+
+The `director` package sits above v4. It reads a [direction file](docs/direction.md), threads prop states through all shots and stops on any contradiction before inference. Each camera setup gets one empty set picture. Shot keyframes are edits of that picture, and pixels the edit did not need to change return to the original. A local vision model answers the authored questions about each keyframe and later about each finished shot. The compiled scenario goes through the same planner, provider and cache as a handwritten one.
 
 ## Generation and recovery
 

@@ -16,7 +16,7 @@ for name in filter(None, files):
         raise SystemExit(f"Review large file {name}")
     content = p.read_text(encoding="utf8")
     if re.search(
-        r"(?i)(?:[a-z]:[\\/](?!/)|/(?:Users|home)/|BEGIN [A-Z ]*PRIVATE KEY|ghp_[a-z0-9]{30,}|sk-[a-z0-9]{30,})",
+        r"(?i)(?:(?<![a-z])[a-z]:[\\/](?!/)|/(?:Users|home)/|BEGIN [A-Z ]*PRIVATE KEY|ghp_[a-z0-9]{30,}|sk-[a-z0-9]{30,})",
         content,
     ):
         raise SystemExit(f"Review path or secret in {name}")

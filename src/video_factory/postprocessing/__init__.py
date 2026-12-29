@@ -210,6 +210,7 @@ def run(
     pending=False,
     files=None,
     native_source=None,
+    steps=None,
 ):
     path = Path(path).resolve()
     import copy
@@ -381,10 +382,21 @@ def run(
                 lambda folder: patch(folder, p, wav, t, lip),
             )
     tracks = lines_out.copy()
+    step_report = []
     if m.get("native", 0):
-        if not (media.info(native_source)[4] if native_source else a):
+        stream = media.info(native_source)[4] if native_source else a
+        if not stream:
             raise ValueError("No native sound")
-        tracks.append(("native", native_source or src, {}))
+        track = native_source or src
+        if steps:
+            from . import footsteps
+
+            track, step_report = footsteps.sync(
+                stage, src, track, steps, f, stream, lines
+            )
+        tracks.append(("native", track, {}))
+    elif steps:
+        step_report = [dict(id=s["id"], status="native_disabled") for s in steps]
     for i, t in enumerate(effects):
         wav = (
             t["file"]
@@ -477,5 +489,6 @@ def run(
         final=str(final),
         qa=str(report),
         manifest=str(manifest),
+        **({"steps": step_report} if steps else {}),
         **({"alignment": warnings} if warnings else {}),
     )

@@ -321,6 +321,7 @@ def execute(doc, snap, report, provider):
                 final=str(src),
                 qa=str(report_path),
                 manifest=evidence["manifest"],
+                **({"steps": evidence["steps"]} if "steps" in evidence else {}),
             )
             if "visual" in u:
                 # Inspect the retained edit without applying its repairs twice.
