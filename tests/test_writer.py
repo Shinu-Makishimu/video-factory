@@ -1,434 +1,548 @@
-import base64
-import copy
-import io
+"""Offline model replies, real direction validation and compilation."""
+
 import json
+import re
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from video_factory import writer
-from video_factory.planner import plan
-from video_factory.storage import read
+from video_factory.configuration import check
+from video_factory.director import lint, orders, scenario
+from video_factory.director.document import FPS, LONGEST, seconds
+from video_factory.director.produce import direct
+from video_factory.storage import DATA, read
+from video_factory.writer_story import cut
 
-PLOT = "Робот берёт цветок. Робот говорит: «Это тебе»."
+SOURCE = "Речь: «Начали!»"
 
 
-def beat(what, line="", seconds=4):
-    speaker = "hero" if line else ""
-    return dict(what=what, actors=["hero"], speaker=speaker, line=line, seconds=seconds)
-
-
-STORY = {
-    "title": "Flower",
-    "language": "Russian",
-    "visual_style": "Photorealistic",
-    "characters": [
-        dict(id="hero", name="Робот", appearance="Toy robot", picture="image_1.png")
-    ],
-    "places": [
-        dict(id="room", description="Room", lighting="Dim", picture="image_2.png")
-    ],
-    "props": [dict(id="flower", description="Red", start="on the table", picture="")],
-    "scenes": [
+def beat(**values):
+    return dict(
         dict(
-            place="room",
-            cast=[],
-            props=["flower"],
-            beats=[beat("Берёт цветок"), beat("Говорит тепло", "Это тебе")],
-        )
-    ],
-}
-
-
-def shot(count, change=None):
-    actions = [
-        dict(action="The hero moves.", emotion="calm", changes=[]) for _ in range(count)
-    ]
-    if change:
-        actions[0]["changes"] = [dict(prop="flower", to=change)]
-    return dict(
-        opening_composition="The hero stands",
-        camera="Locked wide shot",
-        actions=actions,
-        ending_composition="The hero stands still",
+            what="Поворот",
+            actors=["actor"],
+            speaker="",
+            line="",
+            seconds=5,
+            enters=[],
+            leaves=[],
+            changes=[],
+        ),
+        **values,
     )
 
 
-def verdict(missing=None):
-    facts = [dict(fact="робот", where="1", shown=True, fix="")]
-    if missing:
-        facts.append(dict(fact="цветок", where="", shown=False, fix=missing))
-    return {"facts": facts}
+def person(key):
+    return dict(
+        id=key,
+        name=key,
+        noun="person",
+        look="adult in grey",
+        voice="low and calm",
+        unseen=False,
+        outfits=[],
+        picture="",
+    )
 
 
-def changed(value, change):
-    value = copy.deepcopy(value)
-    change(value)
-    return value
+def scene(*beats):
+    return dict(
+        place="room",
+        time_passed=False,
+        present=["actor"],
+        wear=[],
+        props=["item"],
+        beats=list(beats),
+    )
 
 
-class Server:
-    """Answer by requested schema: queued replies first, then valid defaults."""
+@pytest.fixture
+def story():
+    return dict(
+        title="Проба",
+        language="Russian",
+        style="natural light",
+        sound="room tone",
+        characters=[person("actor")],
+        places=[
+            dict(id="room", look="white studio", light="soft daylight", picture="")
+        ],
+        props=[
+            dict(id="item", look="white box", noun="box", starts="closed", picture="")
+        ],
+        scenes=[scene(beat(speaker="actor", line="Начали!"), beat())],
+    )
 
-    def __init__(self):
-        self.calls = []
-        self.stories = []
-        self.plots = []
-        self.shots = []
-        self.reviews = []
 
-    def __call__(self, endpoint, route, body=None, timeout=600):
-        self.calls.append((route, copy.deepcopy(body)))
-        if route == "/api/show":
-            return {"capabilities": ["vision"]}
-        if route != "/api/chat":
-            return {}
-        schema = body["format"]
-        if schema == writer.VERDICT:
-            reply = self.reviews.pop(0) if self.reviews else verdict()
-        elif schema == writer.PLOT:
-            reply = self.plots.pop(0)
-        elif schema == writer.STORY:
-            reply = self.stories.pop(0) if self.stories else STORY
-        else:
-            count = schema["properties"]["actions"]["minItems"]
-            reply = self.shots.pop(0) if self.shots else shot(count)
-        text = reply if isinstance(reply, str) else json.dumps(reply)
-        return {"message": {"content": text}, "done_reason": "stop"}
+def answer(count=2, **values):
+    return dict(
+        dict(
+            setup="wide",
+            camera="fixed wide shot",
+            light="",
+            framed=["actor"],
+            props=["item"],
+            start="The actor faces left.",
+            end="The actor faces right.",
+            actions=[
+                dict(do="The actor turns.", tone="calm", steps=False)
+                for _ in range(count)
+            ],
+            checks=[],
+        ),
+        **values,
+    )
 
-    def asked(self, kind):
-        """Last message of every request for a story or for shots."""
-        return [
-            body["messages"][-1]["content"]
-            for route, body in self.calls
-            if route == "/api/chat"
-            and body["format"] != writer.VERDICT
-            and (body["format"] == writer.STORY) == (kind == "story")
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def invoke(replies, *args, source=SOURCE, code=0, review=False):
+        queue = iter(replies)
+        messages = []
+        unloaded = []
+
+        def request(endpoint, route, body, timeout=None):
+            if route == "/api/generate":
+                unloaded.append(body["keep_alive"])
+                return {}
+            if route == "/api/show":
+                return {"capabilities": ["vision"]}
+            assert route == "/api/chat"
+            assert 0 <= body["options"]["seed"] <= writer.MAX_SEED
+            messages.append(body["messages"])
+            reply = next(queue)
+            return dict(message=dict(content=json.dumps(reply, ensure_ascii=False)))
+
+        monkeypatch.setattr(writer, "call", request)
+        argv = [source, "--model=test", "--out=film.json", *args]
+        if not review:
+            argv.append("--no-review")
+        assert writer.main(argv) == code
+        assert list(queue) == []
+        assert unloaded == ([0] if messages else [])
+        return messages
+
+    return invoke
+
+
+def compiled(path):
+    doc, shots, keys, _ = lint(path)
+    assert orders(doc, shots) == keys
+    result = scenario(doc, shots, {key: key + ".png" for key in keys})
+    check(result)
+    return result
+
+
+def test_direction(run, story, capsys):
+    Image.new("RGBA", (8, 8)).save("actor.png")
+    story["characters"][0].update(
+        picture="image_1.png", outfits=[dict(id="other", look="blue shirt")]
+    )
+    story["scenes"][0]["wear"] = [dict(who="actor", outfit="other")]
+    proposal = answer(
+        checks=[
+            {"ask": "Is the item closed?", "is": True, "at": "end"},
+            {"ask": "How many walls are visible?", "is": 1, "at": "start"},
         ]
-
-
-@pytest.fixture
-def server(monkeypatch):
-    server = Server()
-    monkeypatch.setattr(writer, "call", server)
-    return server
-
-
-@pytest.fixture
-def argv(tmp_path):
-    (tmp_path / "pics").mkdir()
-    for name in ("робот 1", "room"):
-        Image.new("RGB", (64, 64)).save(tmp_path / "pics" / f"{name}.png")
-    return [
-        PLOT,
-        f"--character=Робот={tmp_path / 'pics' / 'робот 1.png'}",
-        f"--background={tmp_path / 'pics' / 'room.png'}",
-        f"--out={tmp_path / 'out' / 'video.json'}",
-        "--model=test",
-    ]
-
-
-def test_builds_a_valid_scenario(server, argv, tmp_path):
-    server.shots.append(shot(2, "in the hero's hand"))
-    assert writer.main(argv + ["--format=16:9", "--seed=7"]) == 0
-    path = tmp_path / "out" / "video.json"
+    )
+    proposal["actions"][1]["steps"] = True
+    messages = run(
+        [story, proposal],
+        "--character=actor=actor.png",
+        "--duration=7",
+        "--format=16:9",
+        f"--seed={writer.MAX_SEED}",
+        "--out=sub/film.json",
+    )
+    assert messages[0][1]["images"]
+    report = json.loads(capsys.readouterr().out)
+    assert set(report) == {"written", "title", "shots", "duration_seconds", "story"}
+    assert "Начали!" in Path(report["story"]).read_text(encoding="utf8")
+    path = Path(report["written"])
     doc = read(path)
-    assert doc["assets"] == {
-        "character_hero": "../pics/робот 1.png",
-        "environment_room": "../pics/room.png",
-    }
-    assert doc["generation"] == {
-        "width": 1024,
-        "height": 576,
-        "aspect_ratio": "16:9",
-        "seed": 7,
-    }
-    scene = doc["scenes"][0]
-    assert scene["cast"] == ["hero"]
-    assert [r["role"] for r in scene["references"]] == ["character", "environment"]
-    assert scene["actions"][0]["transitions"] == {
-        "flower": {"from": "on the table", "to": "in the hero's hand"}
-    }
-    assert scene["dialogue"][0]["text"] == "Это тебе"
-    assert len(plan(path)["units"]) == 1
-    first = server.calls[1][1]["messages"][1]
-    assert len(first["images"]) == 2
-    assert "image_1.png — персонаж: Робот" in first["content"]
-    assert server.calls[-1] == ("/api/generate", {"model": "test", "keep_alive": 0})
-    names = sorted(p.name for p in path.parent.iterdir())
-    assert names == ["video.json", "video.story.txt"]
+    assert doc["cast"]["actor"]["picture"] == "../actor.png"
+    assert doc["direction"] == 1 and "version" not in doc and "avoid" not in doc
+    assert doc["seed"] == writer.MAX_SEED and doc["format"] == "16:9"
+    assert doc["setups"]["wide"]["light"] == "soft daylight"
+    assert doc["dialogue"] == "sound_first"
+    assert report["shots"] == 1
+    assert report["duration_seconds"] == direct(path, until="lint")["seconds"] > 7
+    shot = doc["shots"][0]
+    assert "end" not in shot and "cut" not in shot["start"]
+    assert shot["wear"] == {"actor": "other"}
+    assert sum(b["seconds"] for b in shot["beats"]) == 7
+    assert shot["beats"][0]["seconds"] == seconds({"say": {"text": "Начали!"}})
+    assert shot["beats"][1]["steps"]
+    assert [c.get("weight") for c in shot["check"]] == [None, None, "prefer"]
+    assert len(lint(path)[1][0]["checks"]) == 4
+    result = compiled(path)
+    assert result["scenes"][0]["dialogue"][0]["speaker"] == "actor_other"
 
 
-@pytest.mark.parametrize(
-    "bad, reason",
-    [
-        ("no json here", "нет JSON"),
-        ({"title": "x"}, "схеме"),
-        (
-            changed(STORY, lambda s: s["characters"][0].update(picture="image_2.png")),
-            "не подходит",
+def test_presence_and_states(run, story):
+    story["characters"] += [person("other"), dict(person("off"), unseen=True)]
+    story["scenes"] = [
+        scene(
+            beat(enters=["other"], changes=[dict(prop="item", to="open")]),
+            beat(leaves=["other"], changes=[dict(prop="item", to="empty")]),
         ),
-        (changed(STORY, lambda s: s["places"][0].update(picture="")), "ровно один раз"),
-        (changed(STORY, lambda s: s["scenes"][0].update(cast=["ghost"])), "ghost"),
-        (
-            changed(
-                STORY, lambda s: s["scenes"][0]["beats"][1].update(line="Держи подарок")
-            ),
-            "Пропущена или изменена реплика «Это тебе»",
+        scene(
+            beat(
+                speaker="off", line="Начали!", changes=[dict(prop="item", to="closed")]
+            )
         ),
-        (
-            changed(
-                STORY, lambda s: s["scenes"][0]["beats"].append(beat("Говорит", "Ура"))
-            ),
-            "нет в замысле",
-        ),
-        (
-            changed(STORY, lambda s: s["places"][0].update(lighting="Темно")),
-            "на английском",
-        ),
-    ],
-)
-def test_returns_story_problems_to_the_model(server, argv, bad, reason):
-    server.stories.append(bad)
-    assert writer.main(argv) == 0
-    first, second = server.asked("story")
-    assert reason in second
+    ]
+    pair = answer(1, framed=["actor", "other"])
+    requests = run([story, pair, pair, answer(1)])
+    doc, shots, _, _ = lint("film.json")
+    a, b, c = doc["shots"]
+    assert a["start"]["cast"] == ["actor"] and a["end"]["cast"] == ["actor", "other"]
+    assert [q["is"] for q in a["check"]] == [1, 2]
+    assert "start" not in b and b["end"]["cast"] == ["actor"]
+    assert shots[1]["start"] == {"use": a["id"] + ".end"}
+    assert c["start"]["cut"] and c["cast"] == ["actor", "off"]
+    assert c["start"]["cast"] == c["end"]["cast"] == ["actor"]
+    assert [s["before"]["item"] for s in shots] == ["closed", "open", "empty"]
+    context = json.loads(requests[-1][1]["content"])
+    assert context["present"] == ["actor"] and context["props"] == {"item": "empty"}
+    assert context["cameras"]["wide"]["last"] == context["previous"]["last"]
+    assert compiled("film.json")["scenes"][-1]["dialogue"][0]["speaker"] == "off"
 
 
-@pytest.mark.parametrize(
-    "bad, reason",
-    [
-        (shot(1), "ровно 2"),
-        (shot(2, "в лапе"), "на английском"),
-        (changed(shot(2), lambda s: s.update(camera=" ")), "пусто"),
-        (
-            changed(
-                shot(2, "x"), lambda s: s["actions"][0]["changes"][0].update(prop="q")
-            ),
-            "неизвестный предмет",
-        ),
-        (
-            changed(shot(2), lambda s: s["actions"][1].update(action="Says Это тебе")),
-            "слова реплики",
-        ),
-    ],
-)
-def test_fixes_one_scene_without_rewriting_the_story(server, argv, bad, reason):
-    server.shots.append(bad)
-    assert writer.main(argv) == 0
-    assert len(server.asked("story")) == 1
-    assert reason in server.asked("shots")[1]
-
-
-@pytest.mark.parametrize("duration", [5, 16])
-def test_duration_is_strict_even_on_last_attempt(server, argv, tmp_path, duration):
-    assert writer.main(argv + [f"--duration={duration}", "--attempts=2"]) == 1
-    assert len(server.asked("story")) == 2
-    assert not (tmp_path / "out" / "video.json").exists()
-
-
-def test_fits_a_long_video(server, argv, tmp_path):
-    long = changed(
-        STORY,
-        lambda s: s["scenes"][0].update(
-            beats=[beat("Берёт цветок") for _ in range(20)]
-            + [beat("Тепло", "Это тебе")]
-        ),
-    )
-    server.stories.extend([STORY, long])
-    assert writer.main(argv + ["--duration=100"]) == 0
-    assert "короче ролика" in server.asked("story")[1]
-    doc = read(tmp_path / "out" / "video.json")
-    lengths = [s["duration_seconds"] for s in doc["scenes"]]
-    assert sum(lengths) == doc["duration_seconds"] == 100
-    assert all(10 <= n <= 20 for n in lengths)
-
-
-def test_carries_props_between_scenes(server, argv, tmp_path):
-    two = changed(STORY, lambda s: s["scenes"].append(copy.deepcopy(s["scenes"][0])))
-    two["scenes"][0]["beats"].pop()
-    server.stories.append(two)
-    server.shots.extend([shot(1, "in the paw"), shot(2)])
-    assert writer.main(argv) == 0
-    doc = read(tmp_path / "out" / "video.json")
-    assert doc["scenes"][1]["props"] == {"flower": "in the paw"}
-    assert "- flower: in the paw" in server.asked("shots")[1]
-
-
-def test_review_returns_missing_facts(server, argv, tmp_path):
-    server.reviews.append(verdict("цветок не показан"))
-    server.stories.extend([STORY, changed(STORY, lambda s: s.update(title="Better"))])
-    assert writer.main(argv) == 0
-    assert "цветок не показан" in server.asked("story")[1]
-    assert read(tmp_path / "out" / "video.json")["title"] == "Better"
-
-
-def test_review_keeps_the_last_valid_story(server, argv, tmp_path):
-    server.reviews.append(verdict("цветок"))
-    server.stories.extend([STORY, "nothing"])
-    assert writer.main(argv + ["--attempts=2"]) == 0
-    assert read(tmp_path / "out" / "video.json")["title"] == "Flower"
-
-
-def test_gives_up_without_writing(server, argv, tmp_path):
-    server.stories.extend(["nothing", "nothing"])
-    assert writer.main(argv + ["--attempts=2"]) == 1
-    assert not list((tmp_path / "out").iterdir())
-
-
-def test_never_overwrites_user_files(server, argv, tmp_path):
-    out = tmp_path / "out"
-    out.mkdir()
-    plot = out / "video.story.txt"
-    plot.write_text(PLOT, encoding="utf8")
-    assert writer.main(argv) == 1
-    assert writer.main([f"--story-file={plot}", "--force", *argv[1:]]) == 1
-    assert plot.read_text(encoding="utf8") == PLOT and not server.calls
-
-
-@pytest.mark.parametrize(
-    "plot, extra",
-    [("Он говорит: «...»", []), (PLOT + " Он: «" + "а " * 40 + "»", ["--duration=10"])],
-)
-def test_rejects_an_unusable_plot_before_the_model(server, argv, plot, extra):
-    assert writer.main([plot, *argv[1:], *extra]) == 1
-    assert not server.calls
-
-
-def test_works_without_pictures(server, tmp_path):
-    plain = copy.deepcopy(STORY)
-    plain["characters"][0]["picture"] = plain["places"][0]["picture"] = ""
-    server.stories.append(plain)
-    out = tmp_path / "video.json"
-    assert writer.main([PLOT, f"--out={out}", "--model=test"]) == 0
-    assert "assets" not in read(out)
-
-
-def test_transparent_pictures_get_a_neutral_backdrop(tmp_path):
-    path = tmp_path / "cutout.png"
-    Image.new("RGBA", (32, 32), (0, 0, 0, 0)).save(path)
-    shown = Image.open(io.BytesIO(base64.b64decode(writer.encode(path))))
-    assert min(shown.getpixel((16, 16))) > 180
-
-
-def test_stretches_beats_to_close_a_small_gap():
-    story = copy.deepcopy(STORY)
-    assert writer.set_times(story, 13) == 0
-    assert sum(b["seconds"] for b in story["scenes"][0]["beats"]) == 13
-    assert writer.set_times(story, 30) == 18
-
-
-def test_silent_beats_forbid_invented_speech(server, argv, tmp_path):
-    silent = dict(STORY["scenes"][0], beats=[beat("Машет")])
-    server.stories.append(changed(STORY, lambda s: s["scenes"].append(silent)))
-    assert writer.main(argv + ["--mute-silent"]) == 0
-    talking, quiet = read(tmp_path / "out" / "video.json")["scenes"]
-    first, second = (a["action"] for a in talking["actions"])
-    assert "Nobody speaks" in first and "Nobody speaks" not in second
-    assert "finish" not in talking and "speech" not in talking["negative_instructions"]
-    assert quiet["finish"]["mix"]["native"] == 0
-    assert "speech" in quiet["negative_instructions"]
-    assert writer.hush(["a", "b"], "a") == " b silent with closed lips."
-
-
-def test_continues_an_unchanged_scene_from_its_last_frame(server, argv, tmp_path):
-    def extend(story):
-        story["places"].append(
-            dict(id="yard", description="Yard", lighting="Sun", picture="")
+def test_return_to_camera(run, story):
+    story["scenes"] = [
+        scene(
+            beat(seconds=7),
+            beat(seconds=7),
+            beat(seconds=7, changes=[dict(prop="item", to="open")]),
+            beat(seconds=7),
         )
-        first = story["scenes"][0]
-        story["scenes"] += [
-            dict(first, beats=[beat("Машет", seconds=5)] * 4),
-            dict(first, place="yard", beats=[beat("Идёт")]),
-        ]
+    ]
+    a = answer(1)
+    b = answer(1, setup="side")
+    run([story, a, a, b, a], source="Без слов")
+    doc, shots, _, _ = lint("film.json")
+    assert "dialogue" not in doc
+    assert shots[1]["continued"] == shots[0]["id"]
+    assert "cut" not in doc["shots"][2]["start"]
+    assert doc["shots"][3]["start"]["cut"]
+    assert len(compiled("film.json")["scenes"]) == 4
 
-    server.stories.append(changed(STORY, extend))
-    server.shots.extend(
+
+def test_adjacent_camera_rejects_jump(run, story):
+    story["characters"].append(person("other"))
+    story["scenes"] = [scene(beat(seconds=7), beat(seconds=7, actors=["other"]))]
+    story["scenes"][0]["present"].append("other")
+    messages = run(
         [
-            changed(shot(2), lambda s: s.update(ending_composition="Hero at the left")),
-            changed(shot(4), lambda s: s.update(camera="Close-up")),
-            changed(shot(1), lambda s: s.update(camera="Low angle")),
-        ]
+            story,
+            answer(1),
+            answer(1, framed=["other"]),
+            answer(1, setup="side", framed=["other"]),
+        ],
+        source="Поворот",
     )
-    assert writer.main(argv) == 0
-    path = tmp_path / "out" / "video.json"
-    first, second, third = read(path)["scenes"]
-    assert "previous_frame" not in first and "previous_frame" not in third
-    assert second["previous_frame"] is True and second["duration_seconds"] == 20
-    assert second["opening_composition"] == "Hero at the left"
-    assert second["camera"] == first["camera"] and third["camera"] == "Low angle"
-    assert plan(path)["units"][1]["previous_frame"] is True
-    requests = server.asked("shots")
-    assert "без склейки" in requests[1] and "без склейки" not in requests[2]
+    assert "другую камеру" in messages[-1][-1]["content"]
+    assert len(messages) == 4
 
 
-@pytest.mark.parametrize("key, value", [("cast", ["hero", "fox"]), ("props", ["cup"])])
-def test_new_people_or_props_need_a_new_frame(key, value):
-    scene = dict(STORY["scenes"][0], cast=["hero"])
-    assert writer.continues({"scenes": [scene, scene]}, 1)
-    assert not writer.continues({"scenes": [scene, dict(scene, **{key: value})]}, 1)
-
-
-def event(what, line="", speaker="Робот"):
-    return dict(what=what, speaker=speaker if line else "", line=line)
-
-
-def draft_plot(*events):
-    return dict(
-        title="Цветок",
-        style="Мягкий свет",
-        characters=[dict(name="Робот", look="Серый")],
-        scenes=[dict(place="Комната", events=list(events))],
+def test_resume_earlier_camera_after_an_insert(run, story):
+    story["scenes"] = [scene(beat(seconds=7), beat(seconds=7), beat(seconds=7))]
+    messages = run(
+        [story, answer(1), answer(1, setup="side"), answer(1, start="")],
+        source="Поворот",
     )
+    context = json.loads(messages[-1][1]["content"])
+    assert set(context["cameras"]) == {"wide", "side"}
+    assert context["previous"]["setup"] == "side"
+    _, shots, _, _ = lint("film.json")
+    assert shots[-1]["continued"] == shots[0]["id"]
 
 
-def rewrite(argv, tmp_path, *extra):
-    out = tmp_path / "plot.txt"
-    code = writer.main([*argv, "--rewrite", f"--out={out}", *extra])
-    return code, out
-
-
-def test_rewrites_a_draft_into_a_usable_plot(server, argv, tmp_path, capsys):
-    server.plots.append(
-        draft_plot(event("Робот берёт «цветок»"), event("Он улыбается", "«Это тебе»"))
-    )
-    code, out = rewrite(argv, tmp_path)
-    assert code == 0
-    text = out.read_text(encoding="utf8")
-    assert "- Робот\n" in text  # The picture defines the look.
-    assert "- Он улыбается. Робот говорит: «Это тебе»" in text
-    assert writer.quotes(text) == ["Это тебе"]
-    assert json.loads(capsys.readouterr().out)["plot"] == text
-    assert not list(tmp_path.glob("*.json"))
-    assert server.calls[-1][1] == {"model": "test", "keep_alive": 0}
+def test_long_line_requires_split_before_provider_rounding(run, story):
+    line = " ".join(["слово"] * 32)
+    bad = deepcopy(story)
+    bad["scenes"] = [scene(beat(speaker="actor", line=line))]
+    half = " ".join(line.split()[:16])
+    story["scenes"] = [
+        scene(beat(speaker="actor", line=half), beat(speaker="actor", line=half))
+    ]
+    messages = run([bad, story, answer(1), answer(1)], source=f"Речь: «{line}»")
+    assert "раздели" in messages[1][-1]["content"]
+    shots = lint("film.json")[1]
+    assert all(s["frames"] <= LONGEST * FPS for s in shots)
+    assert " ".join(s["beats"][0]["say"]["text"] for s in shots) == line
 
 
 @pytest.mark.parametrize(
-    "bad, reason, extra",
+    "edit,reason",
     [
-        (draft_plot(event("Говорит", "Держи")), "Нет дословно", []),
-        (draft_plot(event("Говорит", "Это тебе", "Лиса")), "нет героя Лиса", []),
-        (draft_plot(event("Говорит", "Это тебе")), "Добавь около", ["--duration=20"]),
+        (lambda s: s.update(style="серый"), "style"),
+        (lambda s: s.update(sound="soft music"), "sound"),
+        (lambda s: s["characters"][0].update(voice=""), "voice"),
+        (lambda s: s["characters"][0].update(look="deep voice"), "look"),
+        (lambda s: s["characters"][0].update(id="!"), "id"),
+        (lambda s: s["characters"][0].update(picture="fake"), "картинка"),
         (
-            draft_plot(*[event("Машет")] * 9, event("Говорит", "Это тебе")),
-            "Сократи",
-            ["--duration=20"],
+            lambda s: s["scenes"][0].update(wear=[dict(who="actor", outfit="unknown")]),
+            "wear",
+        ),
+        (lambda s: s["scenes"][0].update(present=[]), "отсутствуют"),
+        (
+            lambda s: s["scenes"][0]["beats"][0].update(enters=["actor"]),
+            "повторный вход",
+        ),
+        (lambda s: s["scenes"][0]["beats"][0].update(leaves=["actor"]), "отсутствуют"),
+        (lambda s: s["scenes"][0]["beats"][0].update(line="Начали."), "дословные"),
+        (
+            lambda s: s["scenes"][0]["beats"][1].update(line="Ещё", speaker="actor"),
+            "дословные",
+        ),
+        (lambda s: s["scenes"][0]["beats"][0].update(line="", speaker=""), "дословные"),
+        (lambda s: s["scenes"].append(dict(scene(beat()), present=[])), "time_passed"),
+        (
+            lambda s: s["scenes"][0]["beats"][0].update(
+                changes=[dict(prop="extra", to="open")]
+            ),
+            "props",
         ),
         (
-            dict(
-                draft_plot(event("", "Это тебе")), characters=[dict(name="A", look="")]
+            lambda s: s["scenes"][0]["beats"][0].update(
+                changes=[dict(prop="item", to="открыт")]
             ),
-            "Нет героев с картинками",
-            [],
+            "английском",
         ),
     ],
 )
-def test_returns_draft_problems_to_the_model(
-    server, argv, tmp_path, bad, reason, extra
-):
-    good = draft_plot(*[event("Машет")] * 3, event("Говорит", "Это тебе"))
-    server.plots.extend([bad, good])
-    code, out = rewrite(argv, tmp_path, *extra)
-    assert code == 0 and out.exists()
-    asked = [b["messages"][-1]["content"] for r, b in server.calls if r == "/api/chat"]
-    assert reason in asked[1]
+def test_story_retry(run, story, edit, reason):
+    bad = deepcopy(story)
+    edit(bad)
+    calls = run([bad, story, answer()])
+    assert [len(c) for c in calls] == [2, 4, 2]
+    assert reason in calls[1][-1]["content"]
+
+
+def test_reports_multiple_problems(run, story):
+    bad = deepcopy(story)
+    bad["scenes"][0]["beats"][0].update(changes=[dict(prop="item", to="open")])
+    bad["scenes"].append(scene(beat(changes=[dict(prop="item", to="open")])))
+    bad["characters"][0]["voice"] = ""
+    bad["scenes"][0]["beats"][0]["line"] = "Далее."
+    calls = run([bad, story, answer()])
+    assert all(
+        word in calls[1][-1]["content"] for word in ("voice", "уже", "дословные")
+    )
+
+
+@pytest.mark.parametrize(
+    "edit,reason",
+    [
+        (lambda a: a.update(framed=[]), "framed"),
+        (lambda a: a.update(start=""), "show"),
+        (lambda a: a.update(camera="сбоку"), "camera"),
+        (lambda a: a.update(setup="bad key"), "$.setups"),
+        (lambda a: a["actions"][0].update(do="Начали!"), "английском"),
+        (lambda a: a["actions"][0].update(steps=True), "steps"),
+        (lambda a: a["actions"].pop(), "actions"),
+        (
+            lambda a: a.update(checks=[{"ask": "Visible?", "is": True, "at": 100}]),
+            "outside the shot",
+        ),
+        (
+            lambda a: a.update(checks=[{"ask": "Visible?", "is": "yes", "at": "end"}]),
+            "is",
+        ),
+        (
+            lambda a: a.update(
+                checks=[{"ask": "Visible?", "is": True, "at": "end"}] * 3
+            ),
+            "checks",
+        ),
+    ],
+)
+def test_shot_retry(run, story, edit, reason):
+    bad = answer()
+    edit(bad)
+    calls = run([story, bad, answer()])
+    assert [len(c) for c in calls] == [2, 2, 4]
+    assert calls[-1][:2] == calls[1]
+    assert reason in calls[-1][-1]["content"]
+
+
+def test_english_line_order(run, story):
+    story["language"] = "English"
+    story["scenes"][0]["beats"] = [
+        beat(line=text, speaker="actor") for text in ("One.", "Two.")
+    ]
+    bad = deepcopy(story)
+    bad["scenes"][0]["beats"].reverse()
+    proposal = answer()
+    proposal["actions"][1]["do"] = "The actor says One."
+    calls = run([bad, story, proposal, answer()], source='Speech: "One." — “Two.”')
+    assert "дословные" in calls[1][-1]["content"]
+    assert "actions" in calls[3][-1]["content"]
+    assert [d["text"] for d in compiled("film.json")["scenes"][0]["dialogue"]] == [
+        "One.",
+        "Two.",
+    ]
+
+
+def test_uncertain_counts(run, story):
+    story["places"][0]["look"] = "A studio with people in the background"
+    run([story, answer()])
+    shot = read("film.json")["shots"][0]
+    assert "check" not in shot and "check" not in shot["start"]
+
+
+def test_partial_entry(run, story):
+    story["characters"].append(person("other"))
+    story["scenes"][0]["beats"][1]["enters"] = ["other"]
+    run([story, answer(framed=["actor", "other"], end="A figure is halfway inside.")])
+    shot = read("film.json")["shots"][0]
+    assert [c["at"] for c in shot["check"]] == ["start"]
+    assert "check" not in shot["end"]
+
+
+def test_unseen_voice_needs_a_visible_listener(run, story):
+    story["characters"].append(dict(person("off"), unseen=True))
+    story["scenes"] = [scene(beat(speaker="off", line="Начали!", actors=[]))]
+    bad = deepcopy(story)
+    bad["scenes"][0]["present"] = []
+    bad["characters"].pop(0)
+    messages = run([bad, story, answer(1, framed=[]), answer(1)])
+    assert "unseen" in messages[1][-1]["content"]
+    assert "visible character" in messages[3][-1]["content"]
+    assert compiled("film.json")["scenes"][0]["dialogue"][0]["speaker"] == "off"
+
+
+def test_two_voices_one_visible_actor(run, story):
+    story["characters"].append(dict(person("off"), unseen=True))
+    story["scenes"] = [
+        scene(beat(speaker="off", line="Раз."), beat(speaker="actor", line="Два."))
+    ]
+    run([story, answer(1), answer(1)], source="Речь: «Раз.» — «Два.»")
+    assert len(compiled("film.json")["scenes"]) == 2
+
+
+def test_picture_used_once(run, story):
+    Image.new("RGB", (8, 8)).save("one.png")
+    story["characters"][0]["picture"] = "image_1.png"
+    story["characters"].append(person("other"))
+    story["scenes"][0]["present"].append("other")
+    bad = deepcopy(story)
+    bad["characters"][1]["picture"] = "image_1.png"
+    calls = run([bad, story, answer()], "--character=one.png", "--no-vision")
+    assert "ровно один раз" in calls[1][-1]["content"]
+    assert "images" not in calls[0][1]
+
+
+def test_forced_write_failure_restores_outline(run, story, monkeypatch):
+    target = Path("film.json").resolve()
+    outline = target.with_suffix(".story.txt")
+    outline.write_bytes(b"original")
+    replace = Path.replace
+
+    def fail(self, destination):
+        if destination == target:
+            raise OSError("cannot publish")
+        return replace(self, destination)
+
+    monkeypatch.setattr(Path, "replace", fail)
+    run([story, answer()], "--force", code=1)
+    assert list(Path.cwd().iterdir()) == [outline]
+    assert outline.read_bytes() == b"original"
+
+
+def test_cut_preserves_events():
+    beats = [
+        beat(seconds=6),
+        beat(seconds=6),
+        beat(seconds=2, line="Yes", speaker="actor"),
+    ]
+    assert list(cut(beats)) == [beats[:1], beats[1:]]
+    beats *= 6
+    chunks = list(cut(beats))
+    assert [b for chunk in chunks for b in chunk] == beats
+    assert all(sum(b["seconds"] for b in chunk) <= LONGEST for chunk in chunks)
+
+
+def test_fatal_lint_writes_nothing(run, story):
+    story["scenes"].append(scene(beat(changes=[dict(prop="item", to="open")])))
+    bad = answer(1, end="")
+    calls = run([story, answer(), bad, bad], "--attempts=2", code=1)
+    assert "show" in calls[-1][-1]["content"]
+    assert not list(Path.cwd().iterdir())
+
+
+def test_seed_and_duration(run, story, monkeypatch):
+    run([], f"--seed={writer.MAX_SEED + 1}", code=1)
+    run([story, story], "--duration=100", "--attempts=2", code=1)
+    assert not list(Path.cwd().iterdir())
+    monkeypatch.setattr(writer.random, "randint", lambda low, high: high)
+    run([story, answer()])
+    assert read("film.json")["seed"] == writer.MAX_SEED
+    run([], code=1)
+
+
+def test_review(run, story):
+    missing = dict(
+        facts=[dict(fact="Поворот", where="", shown=False, fix="Верни поворот")]
+    )
+    messages = run([story, missing, story, dict(facts=[]), answer()], review=True)
+    assert "Верни поворот" in messages[2][-1]["content"]
+
+
+def test_rewrite(run, capsys):
+    plot = dict(
+        title="Проба",
+        style="Студия",
+        characters=[dict(name="Роль", look="Серый костюм")],
+        scenes=[
+            dict(
+                place="Зал",
+                events=[dict(what="Поворот", speaker="Роль", line="Начали!")],
+            )
+        ],
+    )
+    bad = deepcopy(plot)
+    bad["scenes"][0]["events"][0]["line"] = "Иначе"
+    run([bad, plot], "--rewrite", "--out=plot.txt")
+    report = json.loads(capsys.readouterr().out)
+    assert writer.quotes(report["plot"]) == ["Начали!"]
+    assert Path("plot.txt").read_text(encoding="utf8") == report["plot"]
+
+
+def test_chat_example(tmp_path):
+    prompt = (DATA / "docs/llm-scenario-prompt.md").read_text(encoding="utf8")
+    (example,) = re.findall(r"\x60{3}json\n(.*?)\n\x60{3}", prompt, re.S)
+    path = tmp_path / "example.json"
+    path.write_text(example, encoding="utf8")
+    assert direct(path, until="lint")["shots"]
+    assert compiled(path)["scenes"]
+
+
+def test_a_prop_outside_the_picture_is_not_checked(run, story):
+    story["scenes"] = [
+        scene(beat(seconds=7), beat(seconds=7, changes=[dict(prop="item", to="open")]))
+    ]
+    hidden = answer(1, setup="side", props=[])
+    messages = run(
+        [story, answer(1, props=["ghost"]), hidden, hidden], source="Поворот"
+    )
+    assert "ghost" in messages[2][-1]["content"]
+    first, second = lint("film.json")[1]
+    assert first["shot"]["props"] == [] and len(first["checks"]) == 2
+    # A change is always part of the shot, whatever the model says.
+    assert second["shot"]["props"] == ["item"]
+    assert second["checks"][-1]["ask"] == "Is the white box open?"
+
+
+def test_accented_latin_is_english_enough(run, story):
+    story["places"][0]["look"] = "small café"
+    run([story, answer()])
+    assert lint("film.json")[0]["places"]["room"]["look"] == "small café"

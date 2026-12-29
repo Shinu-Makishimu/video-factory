@@ -58,7 +58,7 @@ video-factory direct examples/direction.json --out films
 
 ## Write a scenario from a plot
 
-`scenario-writer` turns a plot and pictures of characters and backgrounds into a validated scenario using a local Ollama model. A desktop window for it lives in `ui/` (Rust). See [the guide](docs/scenario-writer.md) (in Russian).
+`scenario-writer` turns a plot and reference pictures into a [direction file](docs/direction.md) using a local Ollama model. Check it with `video-factory direct direction.json --until lint`. See the [Russian guide](docs/scenario-writer.md) or the [chat prompt](docs/llm-scenario-prompt.md).
 
 ## Music videos
 

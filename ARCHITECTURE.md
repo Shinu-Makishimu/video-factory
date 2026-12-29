@@ -4,11 +4,12 @@ The [proposed revision workflow](docs/revision-workflow.md) describes how to pre
 
 The [7.5 continuity workflow](docs/continuity-gate.md) wraps scene finishing and 7.3 inspection before assembly. An optional policy and fresh master variants persist in the run plan. Candidate selection precedes any dependent continuation. Same-location cut warnings remain independent of temporal repair. Historical audits read scene receipts without starting providers.
 
-The CLI reads one v4 document. Environment settings come from a separate trusted local file. A scenario cannot select an interpreter, an MCP endpoint or a shared output root.
+The CLI accepts direction files through `direct` and v4 scenarios through the planner. Environment settings come from a separate trusted local file. A scenario cannot select an interpreter, an MCP endpoint or a shared output root.
 
 | Package under `src/video_factory` | Responsibility |
 |---|---|
 | `cli`, `configuration` | Commands, diagnostics, JSON Schema and input migration |
+| `writer`, `writer_story`, `writer_shots` | Ask a local model for story logic and individual framings. Python times beats, tracks presence and props, and runs the director's lint after each shot. |
 | `director` | Load a direction (`document`), check its shots (`shots`), cast voices, draw and verify the storyboard, compile v4 (`compiler`) and deliver the film (`produce`) |
 | `planner`, `continuity` | Resolve assets, check timelines and state, compile ordered references and time-coded direction |
 | `providers` | H3 limits and request translation, MCP submission and local worker processes |
@@ -28,7 +29,7 @@ Plan every scene before starting work. For an H3 scene, the provider protocol ac
 
 Each run owns `plan.json`, `status.json`, optional `image.json` and `video.json`, and `stages/`. Save a request ID before sending. A returned receipt can recover a single matching final gallery item within the shared root. A saved master must match its digest. An ambiguous submission stops for operator inspection. There is no background scheduler.
 
-The finisher accepts an internal request object generated from `finish`. The older schemas support migration and internal compatibility. Authors need only v4. Cache keys include stage inputs, path content digests, FFmpeg version and the configured provider revision. Successful attempts publish a receipt by replacement. Failed attempts retain diagnostics. Resume verifies the current plan against the snapshot. The episode cache under the configured runs directory shares scene masters, finishing stages, boundary images and normalized cuts. Keys incorporate provider revision, scene settings, referenced file digests and any selected regeneration variant. Run-level manifests and status files point to those shared artifacts. Keep the cache with the runs. Model revisions are operator supplied.
+The finisher accepts an internal request object generated from `finish`. The older schemas support migration and internal compatibility. Authors can write direction files or v4 scenarios. Cache keys include stage inputs, path content digests, FFmpeg version and the configured provider revision. Successful attempts publish a receipt by replacement. Failed attempts retain diagnostics. Resume verifies the current plan against the snapshot. The episode cache under the configured runs directory shares scene masters, finishing stages, boundary images and normalized cuts. Keys incorporate provider revision, scene settings, referenced file digests and any selected regeneration variant. Run-level manifests and status files point to those shared artifacts. Keep the cache with the runs. Model revisions are operator supplied.
 
 ## Boundaries
 

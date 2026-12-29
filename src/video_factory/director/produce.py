@@ -11,7 +11,7 @@ from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.storage import environment, exclusive, write
 
-from . import cast_pictures, load, orders, portraits, review, scenario
+from . import cast_pictures, lint, orders, portraits, scenario
 from .document import FPS, RATE, SIZES
 from .storyboard import storyboard
 from .voices import voices
@@ -105,15 +105,15 @@ def failed_checks(state, first):
 def direct(path, until="film", out=None, takes=4, retries=2, provider=None):
     if until not in STAGES or not 1 <= takes <= 8 or not 0 <= retries <= 3:
         raise ValueError("Invalid stage, takes or retries")
-    doc = load(path)
-    shots, notes = review(doc)
-    keyframes = orders(doc, shots)
+    doc, shots, keyframes, notes = lint(path)
     result = dict(
         title=doc["title"],
-        seconds=round(sum(s["frames"] for s in shots) / 24, 2),
+        seconds=round(sum(s["frames"] for s in shots) / FPS, 2),
         shots=[
             dict(
-                id=s["id"], seconds=round(s["frames"] / 24, 2), continued=s["continued"]
+                id=s["id"],
+                seconds=round(s["frames"] / FPS, 2),
+                continued=s["continued"],
             )
             for s in shots
         ],

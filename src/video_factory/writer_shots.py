@@ -1,0 +1,309 @@
+"""Turn one framing proposal at a time into a checked direction."""
+
+import json
+import os
+import re
+
+from .director import lint
+from .director.document import EMPTY, FILES, visible
+from .director.props import prop_question, question_key, skip_reason
+from .storage import DATA
+from .writer_story import (
+    BOOL,
+    FIELDS,
+    TEXT,
+    Rejected,
+    advance,
+    array,
+    changes,
+    cut,
+    english,
+    people,
+    record,
+)
+
+CHECK = FIELDS["shots"]["items"]["properties"]["check"]["items"]["properties"]
+COUNT = EMPTY[0]["ask"]
+CROWD = re.compile(
+    r"\b(people|persons?|characters?|crowds?|crowded|groups?|audience|passersby|passers-by|"
+    r"pedestrians?|visitors?|guests?|customers?|workers?|staff|figures?|faces?|"
+    r"humans?|wom[ae]n|m[ae]n|boys?|girls?|children|child|adults?|extras?|bystanders?)\b",
+    re.I,
+)
+PARTIAL = re.compile(
+    r"\b(halfway|half[ -]?(in|out)|partly|partially|entering|leaving|stepping (in|out))\b",
+    re.I,
+)
+
+
+def shots(count):
+    return record(
+        setup=TEXT,
+        camera=TEXT,
+        light=TEXT,
+        framed=array(TEXT),
+        props=array(TEXT),
+        start=TEXT,
+        end=TEXT,
+        actions=array(
+            record(do=TEXT, tone=TEXT, steps=BOOL), minItems=count, maxItems=count
+        ),
+        checks=array(
+            record(ask=TEXT, **{"is": CHECK["is"], "at": CHECK["at"]}), maxItems=2
+        ),
+    )
+
+
+def direction(story, pictures, folder, aspect, seed):
+    paths = {}
+    for p in pictures:
+        try:
+            paths[p["alias"]] = os.path.relpath(p["path"], folder).replace("\\", "/")
+        except ValueError:  # Different drives
+            paths[p["alias"]] = p["path"].as_posix()
+    doc = dict(
+        direction=1,
+        title=story["title"],
+        language=story["language"],
+        style=story["style"],
+        sound=story["sound"],
+        format=aspect,
+        seed=seed,
+        setups={},
+        shots=[],
+    )
+    if not re.search(r"\b(no|without) music\b", doc["sound"], re.I):
+        doc["sound"] += ", no music"
+    if any(b["line"] for s in story["scenes"] for b in s["beats"]):
+        doc["dialogue"] = "sound_first"
+    for source, group in (
+        ("characters", "cast"),
+        ("places", "places"),
+        ("props", "props"),
+    ):
+        doc[group] = {}
+        for item in story[source]:
+            entry = {
+                k: item[k].strip()
+                for k in ("look", "noun", "voice", "starts")
+                if item.get(k)
+            }
+            if item.get("unseen"):
+                entry["unseen"] = True
+            if item.get("outfits"):
+                entry["looks"] = {
+                    o["id"]: dict(look=o["look"]) for o in item["outfits"]
+                }
+            if item["picture"]:
+                entry["picture"] = paths[item["picture"]]
+            doc[group][item["id"]] = entry
+    return doc
+
+
+def takes(story):
+    states = {p["id"]: p["starts"].strip() for p in story["props"]}
+    places = {p["id"]: p for p in story["places"]}
+    unseen = {p["id"] for p in story["characters"] if p["unseen"]}
+    for number, scene in enumerate(story["scenes"], 1):
+        present = set(scene["present"])
+        place = places[scene["place"]]
+        for beats in cut(scene["beats"], present, unseen):
+            before = {key: states[key] for key in scene["props"]}
+            opening = sorted(present)
+            for beat in beats:
+                present = advance(present, beat)
+                states.update(changes(beat))
+            yield dict(
+                scene=number,
+                place=place["id"],
+                look=place["look"],
+                light=place["light"],
+                present=opening,
+                final=sorted(present),
+                props=before,
+                after={k: states[k] for k in before},
+                wear={w["who"]: w["outfit"] for w in scene["wear"]},
+                beats=beats,
+            )
+
+
+def actions(doc, beats, proposals):
+    result = []
+    for beat, action in zip(beats, proposals, strict=True):
+        who = people(beat)
+        line = beat["line"]
+        tone = action["tone"].strip()
+        move = dict(do=action["do"], seconds=beat["seconds"], who=who)
+        if any(
+            b["line"]
+            and re.search(r"(?<!\w)" + re.escape(b["line"]) + r"(?!\w)", text, re.I)
+            for b in beats
+            for text in (move["do"], tone)
+        ):
+            raise Rejected("Убери текст реплики из actions")
+        if action["steps"]:
+            if line or len(visible(doc, who)) != 1:
+                raise Rejected(
+                    "steps допустим только без речи с одним видимым исполнителем"
+                )
+            move["steps"] = True
+        if line:
+            move["say"] = dict(who=beat["speaker"], text=line)
+            if tone:
+                move["say"]["tone"] = tone
+        elif tone:
+            move["feel"] = tone
+        if beat["changes"]:
+            move["change"] = changes(beat)
+        result.append(move)
+    return result
+
+
+def checks(doc, take, answer, shot, opening, closing, last):
+    """Count people only where the number is certain."""
+    result = []
+    if not CROWD.search(take["look"]):
+        for at, names in (("start", opening), ("end", closing)):
+            show = last["show"] if at == "start" and at not in shot else answer[at]
+            if PARTIAL.search(show) or len(names) > CHECK["is"]["maximum"]:
+                continue
+            count = {"ask": COUNT, "is": len(names)}
+            if at in shot:
+                shot[at]["check"] = [count]
+            result.append(dict(count, at=at))
+    automatic = {question_key(COUNT)}
+    for name in shot["props"]:
+        value = take["after"][name]
+        state = value.strip().rstrip(".")
+        if not skip_reason(state):
+            automatic.update(prop_question(doc, name, state)[1])
+    for item in answer["checks"]:
+        if question_key(item["ask"]) not in automatic:
+            result.append(dict(item, weight="prefer"))
+    if result:
+        shot["check"] = result
+
+
+def assemble(doc, take, answer, cameras, target):
+    setup = answer["setup"]
+    if setup in FILES:
+        raise Rejected("Зарезервированный id, выбери другой setup")
+    known = doc["setups"].get(setup)
+    if known and known["place"] != take["place"]:
+        raise Rejected("setup занят в другом месте, выбери новый id")
+    errors = []
+    for key in ("camera", "light", "start", "end"):
+        if answer[key].strip():
+            english(errors, key, answer[key])
+    for action in answer["actions"]:
+        english(errors, "do", action["do"])
+        if action["tone"].strip():
+            english(errors, "tone", action["tone"])
+    for item in answer["checks"]:
+        english(errors, "ask", item["ask"])
+    if errors:
+        raise Rejected("; ".join(errors))
+    beats = take["beats"]
+    required = list(dict.fromkeys(p for b in beats for p in people(b)))
+    framed = answer["framed"]
+    allowed = visible(doc, [*take["present"], *required])
+    if set(framed) - set(allowed) or len(set(framed)) != len(framed):
+        raise Rejected(f"framed: только видимые участники без повторов из {allowed}")
+    opening = [p for p in framed if p in take["present"]]
+    closing = [p for p in framed if p in take["final"]]
+    last = cameras.get(setup)
+    same = last and last["scene"] == take["scene"]
+    matches = same and set(opening) == set(last["cast"])
+    if same and doc["shots"][-1]["setup"] == setup and not matches:
+        raise Rejected(
+            f"Сохрани {last['cast']} в начале или выбери другую камеру (новый setup)"
+        )
+    if missing := set(visible(doc, required)) - set(framed):
+        raise Rejected(f"Добавь в framed: {sorted(missing)}")
+    # A prop outside the picture would be checked in vain and spoil good takes.
+    if odd := set(answer["props"]) - set(take["props"]):
+        raise Rejected(f"props: нет в сцене {sorted(odd)}, есть {list(take['props'])}")
+    changed = [k for b in beats for k in changes(b)]
+    props = list(dict.fromkeys([*changed, *answer["props"]]))
+    cast = list(dict.fromkeys(framed + required))
+    shot = dict(
+        id=f"shot_{len(doc['shots']) + 1:03}",
+        setup=setup,
+        cast=cast,
+        props=props,
+        beats=actions(doc, beats, answer["actions"]),
+    )
+    if wear := {p: o for p, o in take["wear"].items() if p in framed}:
+        shot["wear"] = wear
+    if not matches or any(last["props"][k] != take["props"][k] for k in props):
+        shot["start"] = dict(show=answer["start"], cast=opening)
+        if known:
+            shot["start"]["cut"] = True
+    if any(b["changes"] or b["enters"] or b["leaves"] for b in beats):
+        shot["end"] = dict(show=answer["end"], cast=closing)
+    checks(doc, take, answer, shot, opening, closing, last)
+    camera = known or dict(
+        place=take["place"],
+        camera=answer["camera"],
+        light=answer["light"].strip() or take["light"],
+    )
+    candidate = dict(
+        doc, setups={**doc["setups"], setup: camera}, shots=[*doc["shots"], shot]
+    )
+    try:
+        lint(target, candidate)
+    except ValueError as exc:
+        raise Rejected(str(exc)) from exc
+    cameras[setup] = dict(
+        scene=take["scene"],
+        cast=closing,
+        props=take["after"],
+        show=answer["end"].strip() or shot["beats"][-1]["do"],
+    )
+    return candidate
+
+
+def direct_story(writer, story, plan, pictures, target, aspect, seed):
+    doc = direction(story, pictures, target.parent, aspect, seed)
+    rules = (DATA / "docs/writer-scene-prompt.md").read_text(encoding="utf8")
+    cameras = {}
+    previous = None
+    for number, take in enumerate(plan, 1):
+        writer.log(f"Шот {number}, сцена {take['scene']}")
+        known = {
+            k: dict(v, last=cameras[k])
+            for k, v in doc["setups"].items()
+            if v["place"] == take["place"]
+        }
+        here = set(take["present"]) | {p for b in take["beats"] for p in people(b)}
+        context = dict(
+            style=doc["style"],
+            format=aspect,
+            cast={
+                k: {
+                    field: value
+                    for field, value in v.items()
+                    if field not in ("picture", "voice")
+                }
+                for k, v in doc["cast"].items()
+                if k in here
+            },
+            objects={k: doc["props"][k]["look"] for k in take["props"]},
+            **take,
+            cameras=known,
+            previous=previous,
+        )
+        base = [
+            dict(role="system", content=rules),
+            dict(role="user", content=json.dumps(context, ensure_ascii=False)),
+        ]
+
+        def accept(answer, draft, last):
+            return assemble(doc, take, answer, cameras, target)
+
+        doc = writer.refine(base, shots(len(take["beats"])), 2500, accept)
+        shot = doc["shots"][-1]
+        previous = dict(
+            setup=shot["setup"], beats=shot["beats"], last=cameras[shot["setup"]]
+        )
+    return doc

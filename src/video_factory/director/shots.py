@@ -8,7 +8,17 @@ from pathlib import Path
 from video_factory.audio.master import decoded_length
 from video_factory.providers.h3 import MAX_WINDOW, padded_length
 
-from .document import CHATTY, FASTEST, FPS, LONGEST, PACE, RATE, seconds, visible, words
+from .document import (
+    FASTEST,
+    FPS,
+    LONGEST,
+    MAX_DURATION,
+    RATE,
+    chatty,
+    seconds,
+    visible,
+    words,
+)
 from .overlays import validate
 from .props import shot_checks
 
@@ -173,8 +183,8 @@ def review(doc):
             effects.append((offset, effect))
         if frames / FPS > LONGEST:
             notes.append(where + f"{frames / FPS:.1f} s, takes over 15 s drift more")
-        spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say")) / PACE
-        if spoken and frames / FPS < CHATTY and spoken < frames / FPS / 2:
+        spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say"))
+        if chatty(spoken, frames / FPS):
             notes.append(
                 where + "a short line in a short take, the model likes to fill the "
                 "silence with invented words. Join it with a neighbour"
@@ -205,8 +215,8 @@ def review(doc):
         seen[name] = [k for k in ("start", "end") if shot.get(k)]
         shots.append(item)
         latest[shot["setup"]] = item
-    if sum(s["frames"] for s in shots) > 600 * FPS:
-        problems.append("the film exceeds 600 seconds")
+    if sum(s["frames"] for s in shots) > MAX_DURATION * FPS:
+        problems.append(f"the film exceeds {MAX_DURATION} seconds")
     if problems:
         raise ValueError("; ".join(problems))
     continued = {s["continued"] for s in shots if s["continued"]}

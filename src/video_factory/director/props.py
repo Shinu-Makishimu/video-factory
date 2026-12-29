@@ -83,6 +83,19 @@ def anonymous(state, cast):
     return state
 
 
+def prop_question(doc, name, state):
+    """Return the automatic question and its equivalent wordings."""
+    label = re.sub(r"[-_]+", " ", name)
+    subject = subject_name(doc["props"][name]["look"], label)
+    seen = anonymous(state, doc["cast"])
+    keys = {
+        question_key(f"Is the {n} {s}?")
+        for n in (subject, label)
+        for s in (state, seen)
+    }
+    return f"Is the {subject} {seen}?", keys
+
+
 def shot_checks(doc, shot, required, notes):
     """Keep authored weights, even when an automatic check would be stricter."""
     source = shot["shot"]
@@ -96,15 +109,7 @@ def shot_checks(doc, shot, required, notes):
         if reason := skip_reason(state):
             notes.append(where + reason)
             continue
-        label = re.sub(r"[-_]+", " ", name)
-        subject = subject_name(doc["props"][name]["look"], label)
-        seen = anonymous(state, doc["cast"])
-        ask = f"Is the {subject} {seen}?"
-        keys = [
-            question_key(f"Is the {n} {s}?")
-            for n in (subject, label)
-            for s in (state, seen)
-        ]
+        ask, keys = prop_question(doc, name, state)
         if any(
             c.get("at", "end") in ("end", "all") and question_key(c["ask"]) in keys
             for c in checks
