@@ -43,11 +43,18 @@ pub fn find_root() -> Option<PathBuf> {
 }
 
 pub fn python(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) {
-        ".venv/Scripts/python.exe"
+    let executable = if cfg!(windows) {
+        "Scripts/python.exe"
     } else {
-        ".venv/bin/python"
-    })
+        "bin/python"
+    };
+    let local = root.join(".venv").join(executable);
+    if !local.is_file()
+        && let Some(env) = std::env::var_os("VIRTUAL_ENV")
+    {
+        return PathBuf::from(env).join(executable);
+    }
+    local
 }
 
 fn quiet(command: &mut Command) -> &mut Command {
@@ -78,6 +85,10 @@ pub fn start(
     wake: impl Fn() + Send + Clone + 'static,
 ) -> Result<Job, String> {
     let mut command = Command::new(program);
+    // A shared venv may have another worktree installed in editable mode.
+    if program == python(root) && !program.starts_with(root) {
+        command.env("PYTHONPATH", root.join("src"));
+    }
     command
         .args(args)
         .current_dir(root)

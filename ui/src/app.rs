@@ -93,7 +93,6 @@ pub struct App {
     timed: bool,
     seconds: u32,
     format: usize,
-    mute: bool,
     page: Page,
     job: Option<Job>,
     log: Vec<String>,
@@ -121,7 +120,6 @@ impl App {
             timed: false,
             seconds: 60,
             format: 0,
-            mute: false,
             page: Page::Setup,
             job: None,
             log: Vec::new(),
@@ -168,15 +166,12 @@ impl App {
         if self.timed {
             args.extend(["--duration".into(), self.seconds.to_string()]);
         }
-        if self.mute {
-            args.push("--mute-silent".into());
-        }
         let output = match task {
             Task::Rewrite => {
                 args.push("--rewrite".into());
                 "rewritten.txt"
             }
-            Task::Generate => "scenario.json",
+            Task::Generate => "direction.json",
         };
         for (option, file) in [("--story-file", "plot.txt"), ("--out", output)] {
             args.extend([option.into(), folder.join(file).display().to_string()]);
@@ -288,8 +283,13 @@ impl App {
             return;
         };
         let started = scenario.write_draft(target).and_then(|draft| {
-            let mut args: Vec<String> = ["-m", "video_factory", "validate"].map(Into::into).into();
-            args.push(draft.path.display().to_string());
+            let file = draft.path.display().to_string();
+            let mut args: Vec<String> = ["-m", "video_factory"].map(Into::into).into();
+            if scenario.is_direction() {
+                args.extend(["direct".into(), file, "--until".into(), "lint".into()]);
+            } else {
+                args.extend(["validate".into(), file]);
+            }
             let ctx = ctx.clone();
             let wake = move || ctx.request_repaint();
             match worker::start(root, &worker::python(root), &args, wake) {
@@ -547,7 +547,6 @@ impl App {
                         .range(5..=600)
                         .suffix(" с"),
                 );
-                ui.checkbox(&mut self.mute, "Без звука в сценах без реплик");
             });
         });
         if !self.log.is_empty() {
