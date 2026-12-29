@@ -23,14 +23,14 @@ MAX_TAKE = next(
 
 # One fixed light per scene: a change of light is a new scene.
 SHIFT = re.compile(
-    r"\b(transition(s|ing)?|(chang|turn)(es|s|ing) (in)?to|becom(es|ing)|fades|"
+    r"\b(transition(s|ing)?|(chang|turn)(es|s|ing) (from|(in)?to)|becom(es|ing)|fades|"
     r"fading (in)?to|then|later)\b",
     re.I,
 )
 PASSAGE = re.compile(
-    r"^\W*((the|an?|one|some|two|three|several|many) )?"
+    r"(?:^|[.!?;])\W*((the|an?|one|some|two|three|several|many) )?"
     r"(time|night|day|hours?|days|weeks?|months?|years?) (passes|pass|goes by|go by)\b|"
-    r"^\W*(проходит|проходят|прошл[аои]|прошёл|прошел|наступает|наступила?о?) "
+    r"(?:^|[.!?;])\W*(проходит|проходят|прошл[аои]|прошёл|прошел|наступает|наступила?о?) "
     r"(\w+ )?(ночь|день|дня|дней|утро|вечер|время|час|часа|часов|недел[яию]|недель|"
     r"месяц|месяца|год|года|лет)\b",
     re.I,

@@ -1,18 +1,21 @@
 """Compile reviewed shots into keyframe orders and a v4 scenario."""
 
-from .document import AVOID, EMPTY, FPS, MATCH, SIZES, person, pictures, visible
+from .document import (
+    AVOID,
+    EMPTY,
+    FPS,
+    MATCH,
+    SIZES,
+    person,
+    pictures,
+    sources,
+    visible,
+)
 from .props import species, subject_name
 
 
-def source_setup(setup):
-    """Name the setup whose finished set this one is made from."""
-    return setup.get("relight") or setup.get("crop", {}).get("of")
-
-
 def decorated(doc, name):
-    setup = doc["setups"][name]
-    parent = source_setup(setup)
-    return bool(setup.get("overlays") or doc["setups"].get(parent, {}).get("overlays"))
+    return any(doc["setups"][s].get("overlays") for s in sources(doc, name))
 
 
 def orders(doc, shots):
@@ -21,10 +24,7 @@ def orders(doc, shots):
     used = {}
     for shot in shots:
         # The set another one is made from has to be drawn first.
-        chain = [shot["setup"]]
-        while source := source_setup(doc["setups"][chain[0]]):
-            chain.insert(0, source)
-        used.update(dict.fromkeys(chain))
+        used.update(dict.fromkeys(sources(doc, shot["setup"])))
     for name in used:
         setup = doc["setups"][name]
         place = doc["places"][setup["place"]]

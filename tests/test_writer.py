@@ -644,5 +644,6 @@ def test_a_change_off_screen_can_be_undone_on_screen(run, story):
 def test_ordinary_words_are_not_the_passage_of_time():
     assert not SHIFT.search("steady white light in a changing room")
     assert not PASSAGE.search("The guard on duty that day passes the key")
-    assert PASSAGE.search("Ночь проходит") or PASSAGE.search("Проходит ночь")
+    assert PASSAGE.search("Она уходит. Проходит ночь.")
+    assert SHIFT.search("daylight changing from morning to night")
     assert not cyrillic("A woman says: «Привет!»") and cyrillic("Она: «Hi»")

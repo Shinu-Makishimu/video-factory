@@ -19,6 +19,7 @@ from video_factory.director import (
 )
 from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
+from video_factory.director.compiler import decorated
 from video_factory.director.overlays import artwork, composite, font_path
 from video_factory.director.props import anonymous
 from video_factory.director.restore import restore
@@ -1231,3 +1232,43 @@ def test_relight_repaints_a_finished_set(doc):
     doc["setups"]["night"]["relight"] = "nowhere"
     with pytest.raises(ValueError, match="relight needs a drawn setup"):
         compiled(doc)
+
+
+def test_sets_never_depend_on_themselves(doc):
+    first, second = list(doc["setups"])[:2]
+    layer = {"text": "SIGN", "at": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.4], [0.1, 0.4]]}
+    doc["setups"][first]["overlays"] = [layer]
+    doc["setups"]["night"] = dict(
+        place="yard", camera="wide", light="moonlight", relight=first
+    )
+    area = dict(left=0.1, top=0.1, width=0.5)
+    doc["setups"]["detail"] = dict(
+        place="yard", camera="close", crop=dict(area, of="night")
+    )
+    loaded, _, _ = compiled(doc)
+    assert decorated(loaded, "detail") and not decorated(loaded, second)
+    del doc["setups"][first]["overlays"]
+    doc["setups"][first]["crop"] = dict(area, of="night")
+    with pytest.raises(ValueError, match="made from itself"):
+        compiled(doc)
+
+
+def test_a_take_never_goes_on_from_an_outdated_prop(doc):
+    first = doc["shots"][0]
+    first.pop("end", None)
+    act = [{"do": "Robot waits"}]
+    base = dict(cast=["robot"], props=["box"], beats=act)
+    doc["shots"] = [
+        first,
+        dict(
+            base,
+            id="later",
+            setup="close",
+            start={"show": "robot near the box", "state": {"box": "crushed"}},
+        ),
+        dict(base, id="back", setup="wide"),
+    ]
+    with pytest.raises(ValueError, match="box changed off screen since open"):
+        compiled(doc)
+    doc["shots"][2]["start"] = {"show": "robot near the crushed box", "cut": True}
+    assert compiled(doc)[1][2]["before"] == {"box": "crushed"}

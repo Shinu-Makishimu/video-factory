@@ -55,6 +55,19 @@ def person(doc, shot, name):
     return f"{name}_{look}", {**base, **base["looks"][look]}
 
 
+def sources(doc, name):
+    """List the setup and those its set is made from, the first to draw first."""
+    chain = [name]
+    while True:
+        setup = doc["setups"].get(chain[0], {})
+        source = setup.get("relight") or setup.get("crop", {}).get("of")
+        if not source:
+            return chain
+        if source in chain:
+            raise ValueError(f"setup {name}: its set is made from itself")
+        chain.insert(0, source)
+
+
 def visible(doc, names):
     return [n for n in names if not doc["cast"][n].get("unseen")]
 
