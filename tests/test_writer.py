@@ -13,7 +13,7 @@ from video_factory.configuration import check
 from video_factory.director import lint, orders, scenario
 from video_factory.director.document import FPS, LONGEST, seconds
 from video_factory.director.produce import direct
-from video_factory.storage import DATA, read
+from video_factory.storage import read
 from video_factory.writer_story import cut
 
 SOURCE = "Речь: «Начали!»"
@@ -521,7 +521,9 @@ def test_rewrite(run, capsys):
 
 
 def test_chat_example(tmp_path):
-    prompt = (DATA / "docs/llm-scenario-prompt.md").read_text(encoding="utf8")
+    prompt = (Path(__file__).parents[1] / "docs/llm-scenario-prompt.md").read_text(
+        encoding="utf8"
+    )
     (example,) = re.findall(r"\x60{3}json\n(.*?)\n\x60{3}", prompt, re.S)
     path = tmp_path / "example.json"
     path.write_text(example, encoding="utf8")
