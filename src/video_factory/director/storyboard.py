@@ -11,7 +11,7 @@ from video_factory.qa import segment, semantic
 from video_factory.storage import digest, read, write
 
 from .overlays import composite
-from .restore import RESTORE_VERSION, coverage, restore
+from .restore import RESTORE_VERSION, coverage, relit, restore
 from .sheet import sheet
 
 STEP = 7919
@@ -106,7 +106,11 @@ def draw(provider, order, size, seed, takes, folder, config):
         )
         path = provider.submit("image", request, dest, None)
         details = {}
-        if order["base"] and not order.get("whole"):
+        if order.get("relight"):
+            edited, path = path, dest / f"relit-{RESTORE_VERSION}.png"
+            if not path.exists():
+                relit(order["refs"][0], edited, path)
+        elif order["base"] and not order.get("whole"):
             # Repeated edits sharpen the whole picture. Keep the set itself exact.
             figure = None
             suffix = ""

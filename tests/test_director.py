@@ -19,9 +19,10 @@ from video_factory.director import (
 )
 from video_factory.director import storyboard as board
 from video_factory.director import voices as casting
+from video_factory.director.compiler import decorated
 from video_factory.director.overlays import artwork, composite, font_path
 from video_factory.director.props import anonymous
-from video_factory.director.restore import restore
+from video_factory.director.restore import relit, restore
 from video_factory.director.sheet import sheet
 from video_factory.generation import anchored, preceding
 from video_factory.images import read_image, write_image
@@ -1207,3 +1208,86 @@ def test_unknown_language_borrows_a_foreign_sample(doc, tmp_path, monkeypatch):
     config = {"installed": [casting.DESIGNER]}
     assert list(casting.voices(loaded, tmp_path / "v", config)) == ["robot"]
     assert spoken == ["english"]
+
+
+def test_relight_repaints_a_finished_set(doc):
+    name, setup = next(iter(doc["setups"].items()))
+    night = {k: v for k, v in setup.items() if k not in ("picture", "crop")}
+    doc["setups"]["night"] = dict(night, light="blue moonlight", relight=name)
+    first = doc["shots"][0]
+    doc["shots"].append(
+        dict(
+            {k: first[k] for k in ("cast", "beats") if k in first},
+            id="later",
+            setup="night",
+            start={"show": "the same view at night"},
+        )
+    )
+    for beat in doc["shots"][-1]["beats"]:
+        beat.pop("change", None)
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert keys["set.night"]["base"] == "set." + name and keys["set.night"]["whole"]
+    assert list(keys).index("set." + name) < list(keys).index("set.night")
+    doc["setups"]["night"]["relight"] = "nowhere"
+    with pytest.raises(ValueError, match="relight needs a drawn setup"):
+        compiled(doc)
+
+
+def test_sets_never_depend_on_themselves(doc):
+    first, second = list(doc["setups"])[:2]
+    layer = {"text": "SIGN", "at": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.4], [0.1, 0.4]]}
+    doc["setups"][first]["overlays"] = [layer]
+    doc["setups"]["night"] = dict(
+        place="yard", camera="wide", light="moonlight", relight=first
+    )
+    area = dict(left=0.1, top=0.1, width=0.5)
+    doc["setups"]["detail"] = dict(
+        place="yard", camera="close", crop=dict(area, of="night")
+    )
+    loaded, _, _ = compiled(doc)
+    assert decorated(loaded, "detail") and not decorated(loaded, second)
+    del doc["setups"][first]["overlays"]
+    doc["setups"][first]["crop"] = dict(area, of="night")
+    with pytest.raises(ValueError, match="made from itself"):
+        compiled(doc)
+
+
+def test_a_take_never_goes_on_from_an_outdated_prop(doc):
+    first = doc["shots"][0]
+    first.pop("end", None)
+    act = [{"do": "Robot waits"}]
+    base = dict(cast=["robot"], props=["box"], beats=act)
+    doc["shots"] = [
+        first,
+        dict(
+            base,
+            id="later",
+            setup="close",
+            start={"show": "robot near the box", "state": {"box": "crushed"}},
+        ),
+        dict(base, id="back", setup="wide"),
+    ]
+    with pytest.raises(ValueError, match="box changed off screen since open"):
+        compiled(doc)
+    doc["shots"][2]["start"] = {"show": "robot near the crushed box", "cut": True}
+    assert compiled(doc)[1][2]["before"] == {"box": "crushed"}
+
+
+def test_new_light_keeps_the_detail_of_the_set(tmp_path):
+    noise = np.random.default_rng(1)
+    fine = noise.integers(60, 200, (45, 80, 1)).repeat(3, axis=2).astype(np.uint8)
+    day = cv2.resize(fine, (640, 360), interpolation=cv2.INTER_CUBIC)
+    harsh = noise.normal(0, 12, day.shape)
+    night = np.clip(day * [0.7, 0.45, 0.3] + harsh, 0, 255).astype(np.uint8)
+    other = np.rot90(day, 2)
+    for name, picture in (("day", day), ("night", night), ("other", other)):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), picture)
+    result = {}
+    for name in ("night", "other"):
+        relit(tmp_path / "day.png", tmp_path / f"{name}.png", tmp_path / "out.png")
+        result[name] = cv2.imread(str(tmp_path / "out.png"))
+    clean = day * [0.7, 0.45, 0.3]
+    assert np.abs(result["night"] - clean).mean() < np.abs(night - clean).mean() / 2
+    # Another view shares no detail with the set and is left alone.
+    assert (result["other"] == other).all()

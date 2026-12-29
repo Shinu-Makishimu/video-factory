@@ -14,6 +14,7 @@ SIZES = {"16:9": (1024, 576), "9:16": (576, 1024), "1:1": (768, 768)}
 WORDS_PER_SECOND = 2.3
 FASTEST = 3.6
 LONGEST = 15
+MAX_DURATION = 600
 # Of 81 filmed takes with lines, 21 of 24 under 7 s had invented words, 22 of 57 longer ones.
 CHATTY = 7
 PACE = 2.6
@@ -35,6 +36,11 @@ def seconds(beat):
     return 3
 
 
+def chatty(word_count, duration):
+    """Flag a short take with more silence than speech."""
+    return duration < CHATTY and 0 < word_count / PACE < duration / 2
+
+
 def pictures(entry):
     value = entry.get("picture", [])
     return [value] if isinstance(value, str) else value
@@ -47,6 +53,19 @@ def person(doc, shot, name):
     if not look:
         return name, base
     return f"{name}_{look}", {**base, **base["looks"][look]}
+
+
+def sources(doc, name):
+    """List the setup and those its set is made from, the first to draw first."""
+    chain = [name]
+    while True:
+        setup = doc["setups"].get(chain[0], {})
+        source = setup.get("relight") or setup.get("crop", {}).get("of")
+        if not source:
+            return chain
+        if source in chain:
+            raise ValueError(f"setup {name}: its set is made from itself")
+        chain.insert(0, source)
 
 
 def visible(doc, names):
@@ -133,9 +152,9 @@ def anchored(value, folder):
     return result
 
 
-def load(path):
+def load(path, document=None):
     path = Path(path).resolve()
-    doc = anchored(read(path), path.parent)
+    doc = anchored(read(path) if document is None else document, path.parent)
     if not isinstance(doc, dict):
         raise ValueError("Expected a JSON object")
     if "library" in doc:

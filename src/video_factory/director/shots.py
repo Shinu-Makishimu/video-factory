@@ -8,7 +8,18 @@ from pathlib import Path
 from video_factory.audio.master import decoded_length
 from video_factory.providers.h3 import MAX_WINDOW, padded_length
 
-from .document import CHATTY, FASTEST, FPS, LONGEST, PACE, RATE, seconds, visible, words
+from .document import (
+    FASTEST,
+    FPS,
+    LONGEST,
+    MAX_DURATION,
+    RATE,
+    chatty,
+    seconds,
+    sources,
+    visible,
+    words,
+)
 from .overlays import validate
 from .props import shot_checks
 
@@ -37,7 +48,13 @@ def review(doc):
     states = {k: p["starts"] for k, p in doc["props"].items()}
     seen = {}
     latest = {}
+    # The number of the shot that opened with a new state of the prop.
+    staged = {}
     for name, setup in doc["setups"].items():
+        try:
+            sources(doc, name)
+        except ValueError as exc:
+            problems.append(str(exc))
         for number, layer in enumerate(setup.get("overlays", []), 1):
             try:
                 validate(layer)
@@ -45,6 +62,16 @@ def review(doc):
                 problems.append(f"setup {name}: overlay {number}: {exc}")
         if setup["place"] not in doc["places"]:
             problems.append(f"setup {name}: unknown place {setup['place']}")
+        elif "relight" in setup:
+            source = doc["setups"].get(setup["relight"], {"relight": name})
+            if "relight" in source or source["place"] != setup["place"]:
+                problems.append(
+                    f"setup {name}: relight needs a drawn setup of the same place"
+                )
+            if "light" not in setup or {"picture", "crop"} & setup.keys():
+                problems.append(
+                    f"setup {name}: relight needs light and no picture or crop"
+                )
         elif crop := setup.get("crop"):
             at = f"setup {name}: crop "
             if max(crop["left"], crop["top"]) + crop["width"] > 1:
@@ -71,6 +98,12 @@ def review(doc):
         for who, look in shot.get("wear", {}).items():
             if who not in cast or look not in doc["cast"].get(who, {}).get("looks", {}):
                 problems.append(where + f"{who} has no look {look} here")
+        for prop, state in shot.get("start", {}).get("state", {}).items():
+            if prop in states:
+                states[prop] = state
+                staged[prop] = len(shots)
+            else:
+                problems.append(where + f"start.state: unknown prop {prop}")
         before = {k: states[k] for k in props if k in states}
         beats = []
         changes = 0
@@ -117,6 +150,13 @@ def review(doc):
             else:
                 continued = earlier["id"]
                 notes.append(where + f"continues from the last frame of {continued}")
+            if earlier and (
+                stale := [k for k in props if staged.get(k, -1) > shots.index(earlier)]
+            ):
+                problems.append(
+                    where + f"{', '.join(stale)} changed off screen since "
+                    f"{earlier['id']}, describe a new start with cut"
+                )
         elif earlier and not start.keys() & {"from", "picture", "cut"}:
             problems.append(
                 where + f"a new start throws away where {earlier['id']} ended. Leave "
@@ -173,8 +213,8 @@ def review(doc):
             effects.append((offset, effect))
         if frames / FPS > LONGEST:
             notes.append(where + f"{frames / FPS:.1f} s, takes over 15 s drift more")
-        spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say")) / PACE
-        if spoken and frames / FPS < CHATTY and spoken < frames / FPS / 2:
+        spoken = sum(words(b["say"]["text"]) for b in beats if b.get("say"))
+        if chatty(spoken, frames / FPS):
             notes.append(
                 where + "a short line in a short take, the model likes to fill the "
                 "silence with invented words. Join it with a neighbour"
@@ -205,8 +245,8 @@ def review(doc):
         seen[name] = [k for k in ("start", "end") if shot.get(k)]
         shots.append(item)
         latest[shot["setup"]] = item
-    if sum(s["frames"] for s in shots) > 600 * FPS:
-        problems.append("the film exceeds 600 seconds")
+    if sum(s["frames"] for s in shots) > MAX_DURATION * FPS:
+        problems.append(f"the film exceeds {MAX_DURATION} seconds")
     if problems:
         raise ValueError("; ".join(problems))
     continued = {s["continued"] for s in shots if s["continued"]}
