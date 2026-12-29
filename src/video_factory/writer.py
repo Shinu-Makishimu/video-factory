@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from PIL import Image
@@ -259,24 +260,24 @@ def check_story(story, pictures, source):
     }
     ids = {k: known_ids(items, name, problems) for k, (name, items) in groups.items()}
     kinds = {p["alias"]: p["kind"] for p in pictures}
-    used = []
+    used = Counter()
     for kind, (label, items) in groups.items():
         for item in items:
             alias = item["picture"] = item["picture"].strip()
             if alias and kinds.get(alias) != kind:
                 problems.append(f"{label}, {item['id']}: картинка {alias} не подходит")
             elif alias:
-                used.append(alias)
+                used[alias] += 1
             for key in ("appearance", "description", "lighting", "start"):
                 if key in item and not item[key].strip():
                     problems.append(f"{label}, {item['id']}: пустое поле {key}")
                 elif re.search("[а-яё]", item.get(key, ""), re.I):
                     problems.append(f"{label}, {item['id']}: {key} пиши на английском")
     for item in pictures:
-        if used.count(item["alias"]) != 1:
+        if used[item["alias"]] != 1:
             problems.append(
                 f"Картинку {item['alias']} ({item['name']}) нужно использовать "
-                f"ровно один раз, сейчас {used.count(item['alias'])}"
+                f"ровно один раз, сейчас {used[item['alias']]}"
             )
     for key in ("title", "language", "visual_style"):
         if not story[key].strip():

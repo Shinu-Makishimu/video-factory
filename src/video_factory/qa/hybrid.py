@@ -620,8 +620,6 @@ def export_aac(source, output):
 
 
 def hybrid(run_id, config, report_only=False):
-    from video_factory.generation import exclusive
-
     if not re.fullmatch("[a-f0-9]{32}", run_id):
         raise ValueError("Invalid run ID")
     env = storage.environment()
@@ -644,7 +642,7 @@ def hybrid(run_id, config, report_only=False):
     if abs(duration - slots[-1]["end"]) > 0.05:
         raise ValueError("Script duration differs from assembled movie")
     folder = root / "hybrid" / uuid.uuid4().hex
-    with exclusive(env.get("lock", env["runs"] / "factory.lock")):
+    with storage.exclusive(env.get("lock", env["runs"] / "factory.lock")):
         folder.mkdir(parents=True)
         write(
             folder / "inputs.json",

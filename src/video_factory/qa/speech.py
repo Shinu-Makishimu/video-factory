@@ -145,6 +145,7 @@ def duration(spans):
 
 
 def grade(unit, rows):
+    sounds = reactions()
     extra = unit["speech_check"] == "allow_extra"
     surplus, complete, glued = [], True, []
     if not extra and all("alone" in row for row in rows):
@@ -156,12 +157,12 @@ def grade(unit, rows):
     transcript = " ".join(heard).strip()
     script = unit.get("dialogue", [])
     # A recognizer hears a hum or a gasp only by chance, so it cannot reject a take.
-    lines = [line for line in script if not set(words(line["text"])) <= reactions()]
+    lines = [line for line in script if not set(words(line["text"])) <= sounds]
     unscored = [line["text"] for line in script if line not in lines]
     judged = transcript
     if unscored:
         unit = dict(unit, dialogue=lines)
-        judged = " ".join(w for w in words(transcript) if w not in reactions())
+        judged = " ".join(w for w in words(transcript) if w not in sounds)
     tokenize = (
         characters
         if any(
@@ -175,7 +176,7 @@ def grade(unit, rows):
         unit = dict(unit, actions=[])
     result, size, matched = comparison(unit, judged, tokenize)
     if not lines:
-        failed = not extra and bool(set(words(transcript)) - reactions())
+        failed = not extra and bool(set(words(transcript)) - sounds)
     else:
         missing = [w for c in result["changes"] for w in c["expected"]]
         added = [w for c in result["changes"] for w in c["heard"]]
@@ -184,7 +185,7 @@ def grade(unit, rows):
         )
         # Recognizers add short words by themselves, but not whole invented ones.
         invented = any(
-            len(w) > 3 and w not in reactions()
+            len(w) > 3 and w not in sounds
             for c in result["changes"]
             if c["kind"] == "insert"
             for w in c["heard"]

@@ -84,7 +84,8 @@ def hesitation_only(expected, heard, language):
 
 
 def said(text):
-    return [w for w in words(text) if w not in reactions()]
+    sounds = reactions()
+    return [w for w in words(text) if w not in sounds]
 
 
 def removals(spans, count):
@@ -231,11 +232,10 @@ def unmatched(script, parts):
 
 def ranked(choices, spans, heard, script, limit=4):
     """Put the removals first whose remaining parts, heard one by one, read as the script."""
+    parts = [once(part) for part in heard]
 
     def distance(remove):
-        kept = [
-            w for s, part in zip(spans, heard) if s not in remove for w in once(part)
-        ]
+        kept = [w for s, part in zip(spans, parts) if s not in remove for w in part]
         row = list(range(len(script) + 1))
         for i, a in enumerate(kept, 1):
             last, row[0] = row[0], i

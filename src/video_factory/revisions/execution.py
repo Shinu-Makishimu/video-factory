@@ -4,8 +4,6 @@ import shutil
 from copy import deepcopy
 from pathlib import Path
 
-import numpy as np
-
 from video_factory import postprocessing
 from video_factory.assembly.episode import assemble
 from video_factory.generation import boundary_image, render_unit
@@ -133,9 +131,9 @@ def prepare(doc, snap, rows):
 
 def seam(previous, current, opening):
     def sample(path, tail):
-        _, v, _ = media.probe(path)
-        count = int(v["nb_frames"])
-        size = int(min(count, max(1, round(media.info(path)[1]))))
+        probed = media.probe(path)
+        count = int(probed[1]["nb_frames"])
+        size = int(min(count, max(1, round(media.info(path, probed)[1]))))
         start = count - size if tail else 0
         return [
             continuity.thumbnail(frame)
@@ -145,7 +143,7 @@ def seam(previous, current, opening):
     left, right = sample(previous, True), sample(current, False)
 
     def delta(a, b):
-        return round(float(np.abs(a.astype(float) - b).mean()), 4)
+        return round(continuity.delta(a, b), 4)
 
     actual = continuity.thumbnail(read_image(opening)) if opening else None
     return dict(
@@ -246,8 +244,7 @@ def execute(doc, snap, report, provider):
         evidence = takes[picture]["evidence"] if picture else {}
         if u["previous_frame"]:
             previous = outputs[-1]
-            index = int(media.probe(previous)[1]["nb_frames"]) - 1
-            frame = boundary_image(shared, previous, index)
+            frame = boundary_image(shared, previous)
             expected = evidence.get("opening_sha256")
             mismatch = bool(master and expected != digest(frame))
             protected = "picture" in row["locks"] or "picture" in row["explicit"]

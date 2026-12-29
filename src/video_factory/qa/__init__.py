@@ -23,7 +23,8 @@ def blocks(cmd, size):
 def qa(folder, p, expected, q):
     from video_factory.postprocessing.media import info, probe
 
-    d, f, w, h, a = info(p)
+    probed = probe(p)
+    d, f, w, h, a = info(p, probed)
     flags = []
     ed, ef, ew, eh, ea = expected
     if (
@@ -87,7 +88,7 @@ def qa(folder, p, expected, q):
         },
     )
     if a:
-        v = probe(p)[1]
+        v = probed[1]
         offset = float(a.get("start_time", 0)) - float(v.get("start_time", 0))
         report.update(offset=offset, drift=float(a["duration"]) - d + offset)
         if max(abs(offset), abs(report["drift"])) > 0.05:

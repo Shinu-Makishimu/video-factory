@@ -9,7 +9,7 @@ The CLI reads one v4 document. Environment settings come from a separate trusted
 | Package under `src/video_factory` | Responsibility |
 |---|---|
 | `cli`, `configuration` | Commands, diagnostics, JSON Schema and input migration |
-| `director` | Check an authored direction, cast voices, draw and verify the storyboard, compile v4 and deliver the film |
+| `director` | Load a direction (`document`), check its shots (`shots`), cast voices, draw and verify the storyboard, compile v4 (`compiler`) and deliver the film (`produce`) |
 | `planner`, `continuity` | Resolve assets, check timelines and state, compile ordered references and time-coded direction |
 | `providers` | H3 limits and request translation, MCP submission and local worker processes |
 | `generation`, `storage` | Lock, immutable run snapshot, fingerprints, atomic JSON receipts and recovery |

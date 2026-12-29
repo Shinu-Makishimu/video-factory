@@ -305,6 +305,7 @@ def test_reject_changed_pose(root):
 
 @pytest.mark.parametrize("mode", ["singing", "post"])
 def test_tracked_infinite_talk_routes(root, monkeypatch, mode):
+    from video_factory import postprocessing
     from video_factory.postprocessing import patch, singing
 
     face = np.random.default_rng(10).integers(0, 255, (32, 32, 3), np.uint8)
@@ -330,7 +331,7 @@ def test_tracked_infinite_talk_routes(root, monkeypatch, mode):
         calls.append(s)
         return s["video_guide"]
 
-    monkeypatch.setattr(singing, "generate", fake)
+    monkeypatch.setattr(postprocessing, "generate", fake)
     if mode == "singing":
         result = singing.perform(root, src, wav, lip)
     else:

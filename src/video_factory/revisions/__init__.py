@@ -4,10 +4,9 @@ from pathlib import Path
 
 import jsonschema
 
-from video_factory.generation import exclusive
 from video_factory.planner import plan
 from video_factory.postprocessing import fingerprint
-from video_factory.storage import DATA, environment, read, write
+from video_factory.storage import DATA, environment, exclusive, read, write
 
 from .decisions import catalog, state
 from .inventory import parent, versions
