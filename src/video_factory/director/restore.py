@@ -61,6 +61,22 @@ def calmed(edited, base, still, sigma):
     return np.clip(result + rest + shift, 0, 255)
 
 
+def relit(base_path, edited_path, target):
+    """Take the light from the edit and the fine detail from the set itself."""
+    base = read_image(base_path).astype(np.float32)
+    edited = read_image(edited_path).astype(np.float32)
+    if base.shape != edited.shape:
+        raise ValueError("An edit must keep the picture size")
+    sigma = base.shape[1] / 170
+    # Detail of another view would leave ghosts, so such a picture stays as drawn.
+    if sharpened(base, likeness(base, edited, sigma * 2), sigma * 2):
+        light, day = soft(edited, sigma), soft(base, sigma)
+        gain = (light.mean(axis=2) + 8) / (day.mean(axis=2) + 8)
+        detail = (base - day) * np.clip(gain, 0.2, 1.6)[..., None]
+        edited = np.clip(light + detail, 0, 255)
+    write_image(target, edited.astype(np.uint8))
+
+
 def as_before(image, figure, before, base, sigma):
     """Give the characters the sharpness they had in the frame this one was edited from."""
     known = soft(np.abs(before - base), 1.2).max(axis=2) > CHANGED

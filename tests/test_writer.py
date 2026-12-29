@@ -14,6 +14,7 @@ from video_factory.director import lint, orders, scenario
 from video_factory.director.document import FPS, LONGEST, seconds
 from video_factory.director.produce import direct
 from video_factory.storage import read
+from video_factory.writer_shots import dressed
 from video_factory.writer_story import PASSAGE, SHIFT, cut, cyrillic
 
 SOURCE = "Речь: «Начали!»"
@@ -672,3 +673,25 @@ def test_a_continued_take_must_end_with_the_right_props(run, story, setup, weigh
     assert ("start" in second["shot"]) == (setup == "side")
     (asked,) = [c for c in first["checks"] if c["ask"] == "Is the white box open?"]
     assert asked["weight"] == weight
+
+
+def test_a_changing_prop_is_described_without_its_state(run, story):
+    story["scenes"] = [scene(beat(changes=[dict(prop="item", to="open")]))]
+    bad = deepcopy(story)
+    bad["props"][0]["look"] = "closed white box"
+    bad["places"][0]["look"] = "A studio with a box on a table"
+    messages = run([bad, story, answer(1)], source="Поворот")
+    assert "props.item.look" in messages[1][-1]["content"]
+    assert "убери «box»" in messages[1][-1]["content"]
+
+
+def test_fixtures_and_steady_props_may_stay_in_the_set(run, story):
+    story["props"][0].update(noun="door", look="white door", starts="closed")
+    story["places"][0]["look"] = "A studio with a white door"
+    story["scenes"] = [scene(beat(changes=[dict(prop="item", to="open")]))]
+    assert len(run([story, answer(1)], source="Поворот")) == 2
+
+
+def test_an_outfit_says_who_wears_it():
+    assert dressed("robot", "yellow raincoat") == "robot wearing yellow raincoat"
+    assert dressed("robot", "Robot in a coat") == "Robot in a coat"

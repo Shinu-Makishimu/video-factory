@@ -22,7 +22,7 @@ from video_factory.director import voices as casting
 from video_factory.director.compiler import decorated
 from video_factory.director.overlays import artwork, composite, font_path
 from video_factory.director.props import anonymous
-from video_factory.director.restore import restore
+from video_factory.director.restore import relit, restore
 from video_factory.director.sheet import sheet
 from video_factory.generation import anchored, preceding
 from video_factory.images import read_image, write_image
@@ -1272,3 +1272,22 @@ def test_a_take_never_goes_on_from_an_outdated_prop(doc):
         compiled(doc)
     doc["shots"][2]["start"] = {"show": "robot near the crushed box", "cut": True}
     assert compiled(doc)[1][2]["before"] == {"box": "crushed"}
+
+
+def test_new_light_keeps_the_detail_of_the_set(tmp_path):
+    noise = np.random.default_rng(1)
+    fine = noise.integers(60, 200, (45, 80, 1)).repeat(3, axis=2).astype(np.uint8)
+    day = cv2.resize(fine, (640, 360), interpolation=cv2.INTER_CUBIC)
+    harsh = noise.normal(0, 12, day.shape)
+    night = np.clip(day * [0.7, 0.45, 0.3] + harsh, 0, 255).astype(np.uint8)
+    other = np.rot90(day, 2)
+    for name, picture in (("day", day), ("night", night), ("other", other)):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), picture)
+    result = {}
+    for name in ("night", "other"):
+        relit(tmp_path / "day.png", tmp_path / f"{name}.png", tmp_path / "out.png")
+        result[name] = cv2.imread(str(tmp_path / "out.png"))
+    clean = day * [0.7, 0.45, 0.3]
+    assert np.abs(result["night"] - clean).mean() < np.abs(night - clean).mean() / 2
+    # Another view shares no detail with the set and is left alone.
+    assert (result["other"] == other).all()
