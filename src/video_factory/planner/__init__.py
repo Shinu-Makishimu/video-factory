@@ -285,6 +285,7 @@ def plan(path):
             raise ValueError(f"Duplicate ID or missing predecessor for {name}")
         ids.add(name)
         try:
+            shown = scene.pop("opening_shows_cast", False)
             speech = scene.pop("speech_check", None)
             checks = scene.pop("checks", [])
             for question in checks:
@@ -293,6 +294,10 @@ def plan(path):
                 at = question.get("at")
                 if isinstance(at, (int, float)) and not at < scene["duration_seconds"]:
                     raise ValueError("Check time outside scene")
+                if isinstance(at, list) and not (
+                    at[0] < at[1] <= scene["duration_seconds"] + 0.001
+                ):
+                    raise ValueError("Check span outside scene")
             start_frame = frame
             elapsed += scene["duration_seconds"]
             frame = round(elapsed * fps)
@@ -337,6 +342,8 @@ def plan(path):
                 ]
             if checks:
                 item["checks"] = checks
+            if shown and item["request"] and "continuations" not in item:
+                item["opening_shows_cast"] = True
             if expected:
                 item["expected"] = expected
                 for clip in [item["request"], *item.get("continuations", [])]:

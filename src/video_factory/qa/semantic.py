@@ -12,6 +12,10 @@ from video_factory.providers.vision import frames
 from video_factory.storage import digest, read, vision_endpoint, write
 
 PROMPT_VERSION = 1
+# Frames between a doubted answer and the second look.
+NEAR = 6
+# Frames looked at within a span of time.
+SPREAD = 4
 ENDPOINT = "http://127.0.0.1:11434"
 
 
@@ -98,12 +102,26 @@ def verify(images, questions, **kw):
                 ask=q["ask"],
                 expected=expected,
                 answer=answer,
-                passed=type(answer) is type(expected) and answer == expected,
+                passed=type(answer) is type(expected)
+                and (answer <= expected if q.get("up_to") else answer == expected),
                 reason=row["reason"],
                 weight=q.get("weight", "must"),
+                **({"cause": q["cause"]} if "cause" in q else {}),
             )
         )
     return results
+
+
+def confirm(src, check, row, index, last, folder, **kw):
+    """Ask a doubted question again a moment away. One blurred frame proves nothing."""
+    near = index - NEAR if index >= NEAR else min(last, index + NEAR)
+    image = folder / f"{index}-near.png"
+    if not write_image(image, next(frames(src, near, near + 1, 1))[1]):
+        raise ValueError(f"Cannot save frame {near}")
+    again = verify([image], [check], **kw)[0]
+    if not again["passed"]:
+        return row
+    return dict(again, doubted=dict(answer=row["answer"], reason=row["reason"]))
 
 
 def sample(src, checks, folder, model, endpoint):
@@ -123,6 +141,12 @@ def sample(src, checks, folder, model, endpoint):
         at = q.get("at", "end")
         if at == "all":
             indices = [round(last * j / 4) for j in range(5)]
+        elif isinstance(at, list):
+            a, b = at
+            indices = [
+                min(last, round(fps * (a + (b - a) * (j + 1) / (SPREAD + 1))))
+                for j in range(SPREAD)
+            ]
         elif at == "end":
             indices = [last]
         else:
@@ -131,6 +155,8 @@ def sample(src, checks, folder, model, endpoint):
             groups.setdefault(index, []).append(i)
 
     results = [None] * len(checks)
+    asked = [0] * len(checks)
+    faults = [0] * len(checks)
     final = max(groups)
     for index, ids in sorted(groups.items()):
         image = folder / f"{index}.png"
@@ -142,11 +168,31 @@ def sample(src, checks, folder, model, endpoint):
             [checks[i] for i in ids],
             model=model,
             endpoint=endpoint,
-            keep_alive=0 if index == final else "5s",
+            keep_alive=0
+            if index == final and not any(checks[i].get("confirm") for i in ids)
+            else "5s",
         )
         for i, row in zip(ids, rows, strict=True):
+            if checks[i].get("confirm") and not row["passed"]:
+                row = confirm(
+                    src,
+                    checks[i],
+                    row,
+                    index,
+                    last,
+                    folder,
+                    model=model,
+                    endpoint=endpoint,
+                    keep_alive="5s",
+                )
+            asked[i] += 1
+            faults[i] += not row["passed"]
             if results[i] is None or (results[i]["passed"] and not row["passed"]):
                 results[i] = dict(row, frame=index, seconds=round(index / fps, 6))
+    for i, q in enumerate(checks):
+        # A moving mouth opens and shuts, and a silent one may twitch once.
+        if isinstance(q.get("at"), list):
+            results[i].update(faults=faults[i], passed=faults[i] * 2 < asked[i])
     return results
 
 

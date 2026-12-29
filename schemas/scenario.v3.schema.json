@@ -279,6 +279,11 @@
           "negative_prompt": {
             "type": "string"
           },
+          "peak": {
+            "type": "number",
+            "maximum": 0,
+            "description": "Level a generated sound to this peak in decibels."
+          },
           "bus": {
             "enum": [
               "ambient",

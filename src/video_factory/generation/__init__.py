@@ -15,7 +15,7 @@ from video_factory.planner import plan
 from video_factory.postprocessing.repair import review
 from video_factory.postprocessing.singing import perform
 from video_factory.providers import Provider, UncertainJob
-from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved
+from video_factory.providers.h3 import AUDIO_GUIDES, check_resolved, without_pictures
 from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
@@ -189,6 +189,8 @@ def render_unit(
                 request = dict(request, opening_folder=str(drafts))
             recording = sound.choose(provider, request, unit, shared, drafts)
             request = sound.bind(request, recording)
+        if unit.get("without_portraits"):
+            request = without_pictures(request)
         refs = request["settings"]["image_refs"] + [request["settings"]["image_start"]]
         legacy_request = request
         if unit["previous_frame"]:
@@ -368,10 +370,14 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
     receipt = log.parent / "attempts" / f"{snapshot['units'].index(unit)}.json"
     original = None
     best = None
+    # The fault lies in the portraits, so another seed alone would only gamble.
+    pasted = False
     if needs_checks(unit) and cache is None:
         cache = postprocessing.Cache(log.parent / "stages")
     for attempt in range(policy["limit"] + 1):
         current = continuity.alternative(unit, attempt) if attempt else unit
+        if pasted:
+            current = dict(current, without_portraits=True)
         state["attempt"] = attempt
         write(log, state)
         try:
@@ -426,6 +432,11 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
         )
         if review and review["failed_must"]:
             report["blocked"] = True
+        if unit.get("opening_shows_cast") and any(
+            row.get("cause") == "portrait" and not row["passed"]
+            for row in reports.get("semantic", {}).get("results", [])
+        ):
+            pasted = True
         accepted = (
             technical
             and not report["blocked"]
@@ -445,6 +456,11 @@ def guarded(snapshot, unit, render, prior, state, log, cache=None):
                 report=report,
                 eligible=accepted,
                 technical=technical,
+                **(
+                    {"without_portraits": True}
+                    if "without_portraits" in current
+                    else {}
+                ),
                 **reports,
             )
         )

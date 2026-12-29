@@ -11,7 +11,7 @@ from .document import (
     sources,
     visible,
 )
-from .props import species, subject_name
+from .props import cast_checks, listener_checks, species, subject_name
 
 
 def decorated(doc, name):
@@ -180,6 +180,9 @@ def scenario(doc, shots, keyframes, recordings=None):
     scenes = []
     # Setups whose camera or light has changed: their empty set no longer matches.
     altered = set()
+    # Who was in view when a take began, as far as the script tells.
+    opened = {}
+    finales = {}
     for shot in shots:
         source = shot["shot"]
         setup = doc["setups"][shot["setup"]]
@@ -308,8 +311,26 @@ def scenario(doc, shots, keyframes, recordings=None):
             scene["dialogue"] = dialogue
         if "seed" in source:
             scene["generation"] = {"seed": source["seed"]}
-        if shot["checks"]:
-            scene["checks"] = shot["checks"]
+        checks = shot["checks"]
+        if source.get("check_cast", True):
+            seen = visible(doc, shot["cast"])
+            checks = [
+                *checks,
+                *cast_checks(len(seen)),
+                *listener_checks(doc, shot, seen),
+            ]
+        if checks:
+            scene["checks"] = checks
+        seen = set(visible(doc, shot["cast"]))
+        if shot["continued"]:
+            present = opened[shot["continued"]]
+        else:
+            frame = finales.get(shot["start"].get("use"), shot["start"])
+            present = set(frame.get("cast", seen))
+        opened[shot["id"]] = seen
+        finales[shot["id"] + ".end"] = {"cast": seen, **source.get("end", {})}
+        if seen and seen <= present:
+            scene["opening_shows_cast"] = True
         if caption := source.get("caption"):
             start = caption.get("from", 0)
             limit = shot["frames"] / FPS

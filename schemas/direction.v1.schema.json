@@ -41,6 +41,11 @@
     "sound": {
       "$ref": "#/$defs/text"
     },
+    "foley": {
+      "enum": ["described", "mute"],
+      "default": "described",
+      "description": "Make sounds for beats with sound only, or also for every beat that came out nearly silent."
+    },
     "avoid": {
       "type": "array",
       "items": {
@@ -484,6 +489,11 @@
             "default": true,
             "description": "Ask about visible prop states on the last frame of the take."
           },
+          "check_cast": {
+            "type": "boolean",
+            "default": true,
+            "description": "Look for surplus characters, pasted portrait backdrops and characters who mouth the lines of others."
+          },
           "set_change": {
             "type": "boolean"
           },
@@ -520,6 +530,10 @@
                 },
                 "steps": {
                   "type": "boolean"
+                },
+                "sound": {
+                  "$ref": "#/$defs/text",
+                  "description": "What the action sounds like. The sound is made from the finished picture and laid under the film."
                 },
                 "camera": {
                   "$ref": "#/$defs/text"

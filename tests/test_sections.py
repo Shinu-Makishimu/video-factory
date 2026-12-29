@@ -48,6 +48,7 @@ def test_silent_and_unseen_takes_ask_for_no_mouth():
     unseen["actions"][0]["_speech"]["speaker"] = "radio"
     text = compose(unseen, bindings(unseen), {})
     assert "radio (S1), natural, says exactly, <d>" in text
+    assert "Meanwhile <Subject 1> only listens" in text
     assert "mouth" not in text
 
 

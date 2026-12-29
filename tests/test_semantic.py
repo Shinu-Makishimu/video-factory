@@ -344,3 +344,100 @@ def test_failed_must_retries_only_in_strict(job, monkeypatch, policy):
     assert state["warnings"][-1]["semantic"]["failed_prefer"] == 1
     if policy == "strict":
         assert [a["eligible"] for a in state["attempts"]] == [False, True]
+
+
+def test_count_up_to_and_second_look(tmp_path, monkeypatch):
+    src = ff(
+        tmp_path / "clip.mp4",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=s=64x64:r=10",
+        "-frames:v",
+        41,
+    )
+    check = dict(ask="How many?", at="all", up_to=True, confirm=True, **{"is": 2})
+
+    def counted(numbers):
+        """Answer by frame number. A second look comes six frames away."""
+
+        def answer(images, questions, **kw):
+            name = images[0].stem
+            index = int(name.split("-")[0])
+            if name.endswith("-near"):
+                index += -semantic.NEAR if index >= semantic.NEAR else semantic.NEAR
+            return [dict(answer=numbers.get(index, 1), reason="Counted.")]
+
+        monkeypatch.setattr(semantic, "ask", answer)
+        folder = tmp_path / str(len(list(tmp_path.iterdir())))
+        folder.mkdir()
+        return semantic.sample(src, [check], folder, "local", "")[0]
+
+    # Fewer is fine, somebody may stand behind another one.
+    assert counted({0: 0, 20: 2})["passed"]
+    # One odd answer is a doubt, the same answer a moment away is a fault.
+    assert counted({20: 3})["passed"]
+    failed = counted({20: 3, 14: 3})
+    assert not failed["passed"] and failed["frame"] == 20
+    assert not counted({0: 3, 6: 3})["passed"]
+
+
+def test_span_needs_half_of_its_frames(tmp_path, monkeypatch):
+    src = ff(
+        tmp_path / "clip.mp4",
+        *("-f", "lavfi", "-i", "testsrc2=s=64x64:r=10", "-frames:v", 41),
+    )
+    check = {"ask": "Is the mouth open?", "is": False, "at": [1, 3.5]}
+
+    def run(faulty):
+        monkeypatch.setattr(
+            semantic,
+            "ask",
+            lambda images, questions, **kw: [
+                dict(answer=int(images[0].stem) in faulty, reason="Seen.")
+            ],
+        )
+        return semantic.sample(src, [check], tmp_path, "local", "")[0]
+
+    assert run({15})["passed"]
+    failed = run({15, 25})
+    assert not failed["passed"] and failed["frame"] == 15 and failed["faults"] == 2
+
+
+def test_pasted_portrait_is_retaken_without_portraits(tmp_path, monkeypatch):
+    unit = dict(
+        id="a",
+        request=dict(settings=dict(seed=1)),
+        checks=[QUESTION],
+        opening_shows_cast=True,
+    )
+    qa = tmp_path / "qa.json"
+    write(qa, dict(frames=20, fps=20, size=[64, 64], flags=[]))
+    seen = []
+
+    def render(current, i):
+        seen.append(current.get("without_portraits", False))
+        return str(i), dict(qa=str(qa))
+
+    monkeypatch.setattr(
+        continuity, "assess", lambda u, e, s, *a: (dict(blocked=False, incidents=[]), s)
+    )
+
+    def inspect(src, *args):
+        row = dict(passed=src == "2", cause="portrait")
+        return dict(
+            results=[row],
+            failed_must=int(src != "2"),
+            failed_prefer=0,
+            unavailable=None,
+        )
+
+    monkeypatch.setattr(semantic, "inspect", inspect)
+    for shown, expected in ((True, [False, True, True]), (False, [False] * 3)):
+        seen.clear()
+        unit["opening_shows_cast"] = shown
+        snapshot = dict(units=[unit], continuity=dict(mode="strict", limit=3))
+        src, *_ = generation.guarded(
+            snapshot, unit, render, None, {}, tmp_path / "status.json"
+        )
+        assert src == "2" and seen == expected

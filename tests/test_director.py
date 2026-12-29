@@ -28,6 +28,7 @@ from video_factory.generation import anchored, preceding
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
 from video_factory.postprocessing import Cache, media
+from video_factory.providers.h3 import check_resolved, without_pictures
 from video_factory.storage import environment, read, write
 
 ROOT = Path(__file__).parents[1]
@@ -143,7 +144,12 @@ def test_scenario_plans_offline(doc):
     assert first["held_camera"]
     assert first["lasting"] == "review"
     assert second["lasting"] == third["lasting"] == "strict"
-    assert first["checks"] == [{"ask": "Is the box open?", "is": True, "at": "end"}]
+    box, count, backdrop, listener = first["checks"]
+    assert listener["is"] is False and len(listener["at"]) == 2
+    assert box == {"ask": "Is the box open?", "is": True, "at": "end"}
+    assert (
+        count["is"] == 2 and count["up_to"] and count["at"] == backdrop["at"] == "all"
+    )
 
 
 def test_sound_first_is_opt_in(doc):
@@ -1291,3 +1297,51 @@ def test_new_light_keeps_the_detail_of_the_set(tmp_path):
     assert np.abs(result["night"] - clean).mean() < np.abs(night - clean).mean() / 2
     # Another view shares no detail with the set and is left alone.
     assert (result["other"] == other).all()
+
+
+def test_every_take_is_searched_for_surplus_characters(doc):
+    doc["cast"]["bird"]["unseen"] = True
+    doc["shots"][1]["check_cast"] = False
+    loaded, shots, _ = compiled(doc)
+    first, second, _ = scenario(loaded, shots, frames(orders(loaded, shots)))["scenes"]
+    # A voice from off screen is nobody to be seen.
+    assert [c["is"] for c in first["checks"][-2:]] == [1, False]
+    assert not any("up_to" in c for c in second.get("checks", []))
+
+
+def test_silent_characters_are_watched_during_a_line(doc):
+    loaded, shots, _ = compiled(doc)
+    scene = scenario(loaded, shots, frames(orders(loaded, shots)))["scenes"][0]
+    spans = [c for c in scene["checks"] if isinstance(c.get("at"), list)]
+    say = next(b["say"] for b in doc["shots"][0]["beats"] if "say" in b)
+    assert say["who"] == "robot"
+    assert ["paper bird" in c["ask"] for c in spans] == [True]
+    assert 0 <= spans[0]["at"][0] < spans[0]["at"][1] <= scene["duration_seconds"]
+
+
+def test_take_without_portraits_keeps_the_descriptions(doc):
+    loaded, shots, _ = compiled(doc)
+    write("job.json", scenario(loaded, shots, frames(orders(loaded, shots))))
+    unit = plan("job.json")["units"][0]
+    request = without_pictures(unit["request"])
+    settings = request["settings"]
+    assert unit["request"]["settings"]["image_refs"] and not settings["image_refs"]
+    assert "character - " not in settings["prompt"]
+    assert "robot, tin robot" in settings["prompt"]
+    # The first and the last frame are still bound.
+    assert "<Picture 1>" in settings["prompt"] and "<Picture 2>" in settings["prompt"]
+    check_resolved(request, settings)
+
+
+def test_portraits_stay_for_a_character_who_comes_later(doc):
+    def shown():
+        loaded, shots, _ = compiled(doc)
+        keys = frames(orders(loaded, shots))
+        return [
+            s.get("opening_shows_cast", False)
+            for s in scenario(loaded, shots, keys)["scenes"]
+        ]
+
+    assert shown()[0]
+    doc["shots"][0]["start"]["cast"] = ["robot"]
+    assert not shown()[0]

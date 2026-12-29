@@ -1,6 +1,7 @@
 """FFmpeg stages. All destinations belong to a new attempt."""
 
 import json
+import re
 import subprocess
 from fractions import Fraction
 from math import isfinite
@@ -98,6 +99,26 @@ def levels(args, graph):
     log = result.stderr
     stats = json.loads(log[log.rindex(b"{") : log.rindex(b"}") + 1])
     return float(stats["input_i"]), float(stats["input_tp"])
+
+
+def peaked(folder, sound, level):
+    """Generated sounds come at any level. Bring the loudest moment to the given one."""
+    log = subprocess.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(sound)]
+        + ["-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        encoding="utf8",
+        check=True,
+    ).stderr
+    found = re.search(r"max_volume: (-?[\d.]+) dB", log)
+    if not found or float(found[1]) < -60:
+        raise ValueError("The generated sound is silent")
+    return ff(
+        folder / "peaked.wav",
+        *("-i", sound, "-af", f"volume={level - float(found[1]):.2f}dB"),
+        *("-c:a", "pcm_f32le"),
+    )
 
 
 def mix(folder, tracks, d, m):
