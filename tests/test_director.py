@@ -27,7 +27,9 @@ from video_factory.generation import anchored, preceding
 from video_factory.images import read_image, write_image
 from video_factory.planner import plan
 from video_factory.postprocessing import Cache, media
-from video_factory.storage import DATA, environment, read, write
+from video_factory.storage import environment, read, write
+
+ROOT = Path(__file__).parents[1]
 
 
 @pytest.fixture
@@ -595,7 +597,7 @@ def test_identity_interrupted_retry(doc, tmp_path, monkeypatch):
 
 
 def test_identity_calibration(doc, tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(DATA / "scripts"))
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     from identity_calibration import calibrate
 
     loaded, shots, _ = compiled(doc)
@@ -1044,7 +1046,7 @@ def test_one_recording_per_speaker(doc, tmp_path, monkeypatch):
 
 
 def test_shipped_example():
-    loaded = load(DATA / "examples/direction.json")
+    loaded = load(ROOT / "examples/direction.json")
     shots, notes = review(loaded)
     assert not notes and [s["id"] for s in shots] == ["pour", "line"]
 
