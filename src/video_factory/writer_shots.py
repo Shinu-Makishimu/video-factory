@@ -6,7 +6,7 @@ import re
 
 from .director import lint
 from .director.document import EMPTY, FILES, visible
-from .director.props import prop_question, question_key, skip_reason
+from .director.props import HIDDEN, prop_question, question_key, skip_reason
 from .storage import DATA
 from .writer_story import (
     BOOL,
@@ -162,28 +162,65 @@ def actions(doc, beats, proposals):
 
 
 def checks(doc, take, answer, shot, opening, closing, last):
-    """Count people only where the number is certain."""
-    result = []
+    """Ask about people only where the number is certain, about props while in sight."""
+    film = []
+    frames = {"start": [], "end": []}
     if not CROWD.search(take["look"]):
         for at, names in (("start", opening), ("end", closing)):
             show = last["show"] if at == "start" and at not in shot else answer[at]
             if PARTIAL.search(show) or len(names) > CHECK["is"]["maximum"]:
                 continue
             count = {"ask": COUNT, "is": len(names)}
-            if at in shot:
-                shot[at]["check"] = [count]
-            result.append(dict(count, at=at))
-    automatic = {question_key(COUNT)}
+            frames[at].append(count)
+            film.append(dict(count, at=at))
+    known = {question_key(COUNT)}
     for name in shot["props"]:
-        value = take["after"][name]
-        state = value.strip().rstrip(".")
-        if not skip_reason(state):
-            automatic.update(prop_question(doc, name, state)[1])
+        for at, states in (("start", take["props"]), ("end", take["after"])):
+            state = states[name].strip().rstrip(".")
+            if HIDDEN.search(state) or len(state.split()) > 6:
+                continue
+            ask, keys = prop_question(doc, name, state)
+            known.update(keys)
+            frames[at].append({"ask": ask, "is": True, "weight": "prefer"})
+            # The factory itself asks a finished take about simple states.
+            if at == "end" and skip_reason(state):
+                film.append({"ask": ask, "is": True, "at": at, "weight": "prefer"})
     for item in answer["checks"]:
-        if question_key(item["ask"]) not in automatic:
-            result.append(dict(item, weight="prefer"))
-    if result:
-        shot["check"] = result
+        if question_key(item["ask"]) in known:
+            continue
+        film.append(dict(item, weight="prefer"))
+        for at in frames:
+            if item["at"] in (at, "all"):
+                question = {"ask": item["ask"], "is": item["is"], "weight": "prefer"}
+                frames[at].append(question)
+    for at, asked in frames.items():
+        if at in shot and asked:
+            shot[at]["check"] = asked
+    if film:
+        shot["check"] = film
+
+
+def binding(doc, shot):
+    """The next shot goes on from this last frame, so its props have to be right."""
+    if "check" not in shot.get("end", {}):
+        return shot
+    keys = set()
+    for name in shot["props"]:
+        state = doc["props"][name]["starts"]
+        for item in doc["shots"]:
+            state = item.get("start", {}).get("state", {}).get(name, state)
+            for beat in item["beats"]:
+                state = beat.get("change", {}).get(name, state)
+            if item["id"] == shot["id"]:
+                break
+        state = state.strip().rstrip(".")
+        if not skip_reason(state):
+            keys.update(prop_question(doc, name, state)[1])
+    asked = [
+        dict(c, weight="must") if question_key(c["ask"]) in keys else c
+        for c in shot["end"]["check"]
+    ]
+    return dict(shot, end=dict(shot["end"], check=asked))
 
 
 def lit(doc, setup, light):
@@ -270,9 +307,11 @@ def assemble(doc, take, answer, cameras, target):
         camera=answer["camera"],
         light=take["light"],
     )
-    candidate = dict(
-        doc, setups={**doc["setups"], setup: camera}, shots=[*doc["shots"], shot]
-    )
+    shots = list(doc["shots"])
+    if "start" not in shot:
+        index = max(i for i, s in enumerate(shots) if s["setup"] == setup)
+        shots[index] = binding(doc, shots[index])
+    candidate = dict(doc, setups={**doc["setups"], setup: camera}, shots=[*shots, shot])
     try:
         lint(target, candidate)
     except ValueError as exc:
