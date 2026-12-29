@@ -107,6 +107,10 @@ def takes(story):
     for number, scene in enumerate(story["scenes"], 1):
         present = set(scene["present"])
         place = places[scene["place"]]
+        meanwhile = {
+            k: v for k, v in changes(scene, "meanwhile").items() if states[k] != v
+        }
+        states.update(meanwhile)
         for beats in cut(scene["beats"], present, unseen):
             before = {key: states[key] for key in scene["props"]}
             opening = sorted(present)
@@ -117,14 +121,16 @@ def takes(story):
                 scene=number,
                 place=place["id"],
                 look=place["look"],
-                light=place["light"],
+                light=scene["light"].strip() or place["light"],
                 present=opening,
                 final=sorted(present),
                 props=before,
                 after={k: states[k] for k in before},
                 wear={w["who"]: w["outfit"] for w in scene["wear"]},
                 beats=beats,
+                meanwhile=meanwhile,
             )
+            meanwhile = {}
 
 
 def actions(doc, beats, proposals):
@@ -141,11 +147,8 @@ def actions(doc, beats, proposals):
             for text in (move["do"], tone)
         ):
             raise Rejected("Убери текст реплики из actions")
-        if action["steps"]:
-            if line or len(visible(doc, who)) != 1:
-                raise Rejected(
-                    "steps допустим только без речи с одним видимым исполнителем"
-                )
+        # Steps can be aligned only for one silent walker, so drop a wrong mark.
+        if action["steps"] and not line and len(visible(doc, who)) == 1:
             move["steps"] = True
         if line:
             move["say"] = dict(who=beat["speaker"], text=line)
@@ -214,7 +217,8 @@ def assemble(doc, take, answer, cameras, target):
     last = cameras.get(setup)
     same = last and last["scene"] == take["scene"]
     matches = same and set(opening) == set(last["cast"])
-    if same and doc["shots"][-1]["setup"] == setup and not matches:
+    adjacent = same and doc["shots"][-1]["setup"] == setup
+    if adjacent and not matches:
         raise Rejected(
             f"Сохрани {last['cast']} в начале или выбери другую камеру (новый setup)"
         )
@@ -223,7 +227,7 @@ def assemble(doc, take, answer, cameras, target):
     # A prop outside the picture would be checked in vain and spoil good takes.
     if odd := set(answer["props"]) - set(take["props"]):
         raise Rejected(f"props: нет в сцене {sorted(odd)}, есть {list(take['props'])}")
-    changed = [k for b in beats for k in changes(b)]
+    changed = [*take["meanwhile"], *(k for b in beats for k in changes(b))]
     props = list(dict.fromkeys([*changed, *answer["props"]]))
     cast = list(dict.fromkeys(framed + required))
     shot = dict(
@@ -233,6 +237,14 @@ def assemble(doc, take, answer, cameras, target):
         props=props,
         beats=actions(doc, beats, answer["actions"]),
     )
+    # The light belongs to the camera, so another time of day overrides it.
+    base_light = last["base_light"] if last else take["light"]
+    if take["light"] != base_light:
+        shot["light"] = take["light"]
+    if take["meanwhile"]:
+        # Directions change states only in beats. The opening picture shows it already.
+        first = shot["beats"][0]
+        first["change"] = {**take["meanwhile"], **first.get("change", {})}
     if wear := {p: o for p, o in take["wear"].items() if p in framed}:
         shot["wear"] = wear
     if not matches or any(last["props"][k] != take["props"][k] for k in props):
@@ -258,6 +270,8 @@ def assemble(doc, take, answer, cameras, target):
         scene=take["scene"],
         cast=closing,
         props=take["after"],
+        base_light=base_light,
+        in_a_row=last["in_a_row"] + 1 if adjacent else 1,
         show=answer["end"].strip() or shot["beats"][-1]["do"],
     )
     return candidate

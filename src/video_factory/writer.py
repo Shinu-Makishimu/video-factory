@@ -33,6 +33,7 @@ from .writer_story import (
     array,
     bounds,
     check_story,
+    cyrillic,
     quotes,
     record,
     set_times,
@@ -46,6 +47,7 @@ KINDS = {"character": "персонаж", "environment": "фон", "prop": "пр
 MAX_REVIEWS = 2
 REVIEW = """Сверь свою историю с замыслом пользователя. Ты строгий редактор.
 Верни JSON {"facts": [...]}: по порядку каждый факт и каждое событие замысла.
+Каждый глагол замысла — отдельный факт: вздохнул, ушёл, вернулся, надел.
 fact: сам факт. where: в какой сцене и событии его видно. shown: true или false.
 fix: если false, чего не хватает и как исправить, иначе пустая строка.
 Факт показан, только если он происходит в what или звучит в line. Если герой
@@ -94,6 +96,8 @@ def picture(kind, value):
 
 def request_text(story, pictures, duration=None):
     lines = [story.strip()]
+    if cyrillic(story):
+        lines.append("Поля title, name и what пиши по-русски.")
     if duration:
         lines.append(f"Сумма длительностей событий: {duration} секунд.")
     if pictures:

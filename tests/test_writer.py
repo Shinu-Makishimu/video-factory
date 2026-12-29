@@ -52,6 +52,8 @@ def scene(*beats):
     return dict(
         place="room",
         time_passed=False,
+        light="",
+        meanwhile=[],
         present=["actor"],
         wear=[],
         props=["item"],
@@ -150,7 +152,8 @@ def test_direction(run, story, capsys):
             {"ask": "How many walls are visible?", "is": 1, "at": "start"},
         ]
     )
-    proposal["actions"][1]["steps"] = True
+    for action in proposal["actions"]:
+        action["steps"] = True
     messages = run(
         [story, proposal],
         "--character=actor=actor.png",
@@ -178,6 +181,7 @@ def test_direction(run, story, capsys):
     assert sum(b["seconds"] for b in shot["beats"]) == 7
     assert shot["beats"][0]["seconds"] == seconds({"say": {"text": "Начали!"}})
     assert shot["beats"][1]["steps"]
+    assert "steps" not in shot["beats"][0]
     assert [c.get("weight") for c in shot["check"]] == [None, None, "prefer"]
     assert len(lint(path)[1][0]["checks"]) == 4
     result = compiled(path)
@@ -294,7 +298,7 @@ def test_long_line_requires_split_before_provider_rounding(run, story):
         ),
         (lambda s: s["scenes"][0].update(present=[]), "отсутствуют"),
         (
-            lambda s: s["scenes"][0]["beats"][0].update(enters=["actor"]),
+            lambda s: s["scenes"][0]["beats"][1].update(enters=["actor"]),
             "повторный вход",
         ),
         (lambda s: s["scenes"][0]["beats"][0].update(leaves=["actor"]), "отсутствуют"),
@@ -347,7 +351,6 @@ def test_reports_multiple_problems(run, story):
         (lambda a: a.update(camera="сбоку"), "camera"),
         (lambda a: a.update(setup="bad key"), "$.setups"),
         (lambda a: a["actions"][0].update(do="Начали!"), "английском"),
-        (lambda a: a["actions"][0].update(steps=True), "steps"),
         (lambda a: a["actions"].pop(), "actions"),
         (
             lambda a: a.update(checks=[{"ask": "Visible?", "is": True, "at": 100}]),
@@ -546,3 +549,65 @@ def test_accented_latin_is_english_enough(run, story):
     story["places"][0]["look"] = "small café"
     run([story, answer()])
     assert lint("film.json")[0]["places"]["room"]["look"] == "small café"
+
+
+def test_another_time_of_day_changes_the_light(run, story):
+    later = dict(scene(beat()), time_passed=True, light="blue night light")
+    story["scenes"] = [scene(beat()), later]
+    messages = run([story, answer(1), answer(1)], source="Поворот")
+    first, second = lint("film.json")[0]["shots"]
+    assert "light" not in first
+    assert second["light"] == "blue night light" and second["start"]["cut"]
+    assert json.loads(messages[-1][1]["content"])["light"] == "blue night light"
+
+
+@pytest.mark.parametrize(
+    "spoil, reason",
+    [
+        (lambda s: s["scenes"][0]["beats"][0].update(what="Проходит ночь"), "новую"),
+        (lambda s: s["scenes"][0]["beats"][0].update(what="He turns"), "по-русски"),
+        (lambda s: s["places"][0].update(light="day, then night"), "постоянный"),
+        (lambda s: s["scenes"][0].update(light="fading daylight"), "постоянный"),
+    ],
+)
+def test_time_never_passes_inside_a_scene(run, story, spoil, reason):
+    bad = deepcopy(story)
+    spoil(bad)
+    messages = run([bad, story, answer()])
+    assert reason in messages[1][-1]["content"]
+
+
+def test_a_listed_newcomer_still_enters(run, story):
+    story["characters"].append(person("other"))
+    story["scenes"][0]["present"].append("other")
+    story["scenes"][0]["beats"][1]["enters"] = ["other"]
+    run([story, answer(framed=["actor", "other"])])
+    shot = lint("film.json")[0]["shots"][0]
+    assert shot["start"]["cast"] == ["actor"]
+    assert shot["end"]["cast"] == ["actor", "other"]
+
+
+def test_a_prop_changes_while_time_passes(run, story):
+    later = dict(
+        scene(beat()),
+        time_passed=True,
+        light="grey morning light",
+        meanwhile=[dict(prop="item", to="open")],
+    )
+    bad = dict(later, time_passed=False)
+    wrong = dict(story, scenes=[scene(beat()), bad])
+    story["scenes"] = [scene(beat()), later]
+    messages = run([wrong, story, answer(1), answer(1, props=[])], source="Поворот")
+    assert "meanwhile" in messages[1][-1]["content"]
+    assert json.loads(messages[-1][1]["content"])["props"] == {"item": "open"}
+    shots = lint("film.json")[1]
+    assert shots[1]["after"] == {"item": "open"}
+    assert shots[1]["shot"]["start"]["cut"]
+
+
+def test_another_time_needs_its_own_light(run, story):
+    later = dict(scene(beat()), time_passed=True)
+    bad = dict(story, scenes=[scene(beat()), later])
+    good = dict(story, scenes=[scene(beat()), dict(later, light="grey morning light")])
+    messages = run([bad, good, answer(1), answer(1)], source="Поворот")
+    assert "опиши в light" in messages[1][-1]["content"]

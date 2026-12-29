@@ -21,6 +21,20 @@ MAX_TAKE = next(
 )
 
 
+# One fixed light per scene: a change of light is a new scene.
+SHIFT = re.compile(
+    r"\b(transition(s|ing)?|changing|changes|turning|turns|becom(es|ing)|fading|fades|then|later)\b",
+    re.I,
+)
+PASSAGE = re.compile(
+    r"\b(time|night|day|hours?|days|weeks?|months?|years?) (passes|pass|goes by|go by)\b|"
+    r"(проходит|проходят|прошл[аои]|прошёл|прошел|наступает|наступила?о?) "
+    r"(\w+ )?(ночь|день|дня|дней|утро|вечер|время|час|часа|часов|недел[яию]|недель|"
+    r"месяц|месяца|год|года|лет)\b",
+    re.I,
+)
+
+
 class Rejected(ValueError):
     """A problem the model can correct."""
 
@@ -63,6 +77,8 @@ STORY = record(
         record(
             place=TEXT,
             time_passed=BOOL,
+            light=TEXT,
+            meanwhile=array(record(prop=TEXT, to=TEXT)),
             present=array(TEXT),
             wear=array(record(who=TEXT, outfit=TEXT)),
             props=array(TEXT),
@@ -92,6 +108,10 @@ def english(problems, label, value):
         not unicodedata.name(c, "").startswith("LATIN") for c in letters
     ):
         problems.append(f"{label}: требуется описание на английском")
+
+
+def cyrillic(text):
+    return re.search("[а-яё]", text, re.I)
 
 
 def quotes(source):
@@ -145,12 +165,22 @@ def people(beat):
     )
 
 
-def changes(beat):
-    return {item["prop"]: item["to"].strip() for item in beat["changes"]}
+def changes(beat, key="changes"):
+    return {item["prop"]: item["to"].strip() for item in beat[key]}
 
 
 def advance(present, beat):
     return (present | set(beat["enters"])) - set(beat["leaves"])
+
+
+def waiting(scene):
+    """Whoever enters first and did nothing before was not there at the opening."""
+    met = set()
+    late = set()
+    for beat in scene["beats"]:
+        late |= set(beat["enters"]) - met
+        met |= set(people(beat))
+    return late
 
 
 def check_story(story, pictures, source):
@@ -193,6 +223,12 @@ def check_story(story, pictures, source):
     for alias in kinds:
         if used[alias] != 1:
             problems.append(f"Картинку {alias} используй ровно один раз")
+    for place in story["places"]:
+        if SHIFT.search(place["light"]):
+            problems.append(
+                f"places.{place['id']}.light: один постоянный свет. Другое время "
+                "суток опиши в light новой сцены"
+            )
     cast = {c["id"]: c for c in story["characters"]}
     unseen = {k for k, c in cast.items() if c["unseen"]}
     compiled_names = list(cast)
@@ -221,12 +257,42 @@ def check_story(story, pictures, source):
         seen["props"].update(scene["props"])
         unique(label + ".present", scene["present"])
         unique(label + ".props", scene["props"])
+        if scene["light"].strip():
+            english(problems, f"{label}.light", scene["light"])
+            if SHIFT.search(scene["light"]):
+                problems.append(f"{label}.light: один постоянный свет на сцену")
+        elif scene["time_passed"] and place in last:
+            problems.append(
+                f"{label}: прошло время, опиши в light время суток, погоду и свет"
+            )
+        # Models often list newcomers as present too. The entrance is explicit, keep it.
+        late = waiting(scene)
+        scene["present"] = [p for p in scene["present"] if p not in late]
         present = set(scene["present"])
         here = present.copy()
-        if place in last and not scene["time_passed"] and present != last[place]:
+        if (
+            place in last
+            and not scene["time_passed"]
+            and (stayed := late & last[place])
+        ):
             problems.append(
-                f"{label}: present должен быть {sorted(last[place])} или укажи time_passed"
+                f"{label}: {sorted(stayed)} входит, но раньше не уходил. Покажи уход "
+                "событием с leaves в прошлой сцене"
             )
+        elif place in last and not scene["time_passed"] and present != last[place]:
+            problems.append(
+                f"{label}: present должен быть {sorted(last[place])} или укажи "
+                "time_passed. Уходы и возвращения из замысла не удаляй"
+            )
+        if scene["meanwhile"] and not scene["time_passed"]:
+            problems.append(f"{label}: meanwhile только при time_passed=true")
+        unique(label + ".meanwhile", [c["prop"] for c in scene["meanwhile"]])
+        for prop, state in changes(scene, "meanwhile").items():
+            english(problems, f"{label}.meanwhile.to", state)
+            if prop not in scene["props"]:
+                problems.append(f"{label}: {prop} отсутствует в props сцены")
+            elif prop in states:
+                states[prop] = state
         for n, beat in enumerate(scene["beats"], 1):
             at = f"{label}, событие {n}"
             for key in ("actors", "enters", "leaves"):
@@ -244,6 +310,13 @@ def check_story(story, pictures, source):
             lines.append(line)
             if not beat["what"].strip():
                 problems.append(f"{at}: пустое what")
+            elif cyrillic(source) and not cyrillic(beat["what"]):
+                problems.append(f"{at}: what пиши по-русски")
+            if PASSAGE.search(beat["what"]):
+                problems.append(
+                    f"{at}: ход времени не событие. Убери его и начни новую сцену с "
+                    "time_passed=true и своим light"
+                )
             if bool(line) != bool(speaker):
                 problems.append(f"{at}: нужны и speaker, и line")
             if speaker in cast and not cast[speaker]["voice"].strip():
