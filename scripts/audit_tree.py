@@ -7,7 +7,16 @@ from pathlib import Path
 files = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
 for name in filter(None, files):
     p = Path(name)
-    if p.suffix not in {".py", ".toml", ".md", ".json", ".yml", ".rs"} and name not in {
+    if p.suffix not in {
+        ".py",
+        ".toml",
+        ".md",
+        ".json",
+        ".yml",
+        ".rs",
+        ".js",
+        ".css",
+    } and name not in {
         ".gitignore",
         "ui/Cargo.lock",
     }:

@@ -1,0 +1,7 @@
+{
+  "name": "video-factory-ui-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "cargo build && playwright test" },
+  "devDependencies": { "@playwright/test": "^1.66.1" }
+}

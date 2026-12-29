@@ -5,6 +5,11 @@
 !*.rs
 !/ui/Cargo.lock
 !/ui/Cargo.toml
+!/ui/rustfmt.toml
+!/ui/assets/app.css
+!/ui/assets/app.js
+!/ui/e2e/*.js
+!/ui/playwright.config.js
 !pyproject.toml
 !.gitignore
 !/.github/workflows/*.yml
@@ -25,6 +30,10 @@
 !/schemas/revision.v1.schema.json
 !/schemas/direction.v1.schema.json
 !/src/video_factory/qa/speech_rules.json
+!/ui/package.json
+!/ui/package-lock.json
+node_modules/
+test-results/
 .venv/
 venv/
 __pycache__/

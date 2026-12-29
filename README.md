@@ -49,6 +49,8 @@ video-factory render examples/short.json
 
 ## Direct a film from one JSON file
 
+The [studio window](docs/studio.md) (in Russian) covers the whole way in a browser: plot, direction, storyboard, filming and finished films. Its server is written in Rust.
+
 `video-factory direct` takes shots, cast, places and props, draws and checks a storyboard, renders every shot, retakes mistakes and assembles the film. Start with [the example](examples/direction.json) and [the guide](docs/direction.md) (in Russian).
 
 ```sh
