@@ -14,7 +14,7 @@ from video_factory.director import lint, orders, scenario
 from video_factory.director.document import FPS, LONGEST, seconds
 from video_factory.director.produce import direct
 from video_factory.storage import read
-from video_factory.writer_story import cut
+from video_factory.writer_story import PASSAGE, SHIFT, cut, cyrillic
 
 SOURCE = "Речь: «Начали!»"
 
@@ -84,7 +84,6 @@ def answer(count=2, **values):
         dict(
             setup="wide",
             camera="fixed wide shot",
-            light="",
             framed=["actor"],
             props=["item"],
             start="The actor faces left.",
@@ -558,8 +557,12 @@ def test_another_time_of_day_changes_the_light(run, story):
     story["scenes"] = [scene(beat()), later]
     messages = run([story, answer(1), answer(1)], source="Поворот")
     first, second = lint("film.json")[0]["shots"]
-    assert "light" not in first
-    assert second["light"] == "blue night light" and second["start"]["cut"]
+    assert first["setup"] == "wide" and second["setup"] == "wide_2"
+    doc, _, keys, _ = lint("film.json")
+    assert doc["setups"]["wide_2"] == dict(
+        doc["setups"]["wide"], light="blue night light", relight="wide"
+    )
+    assert keys["set.wide_2"]["base"] == "set.wide" and "start" in second
     assert json.loads(messages[-1][1]["content"])["light"] == "blue night light"
 
 
@@ -569,7 +572,10 @@ def test_another_time_of_day_changes_the_light(run, story):
         (lambda s: s["scenes"][0]["beats"][0].update(what="Проходит ночь"), "новую"),
         (lambda s: s["scenes"][0]["beats"][0].update(what="He turns"), "по-русски"),
         (lambda s: s["places"][0].update(light="day, then night"), "постоянный"),
-        (lambda s: s["scenes"][0].update(light="fading daylight"), "постоянный"),
+        (
+            lambda s: s["scenes"][0].update(light="daylight turning to dusk"),
+            "постоянный",
+        ),
     ],
 )
 def test_time_never_passes_inside_a_scene(run, story, spoil, reason):
@@ -603,8 +609,8 @@ def test_a_prop_changes_while_time_passes(run, story):
     assert "meanwhile" in messages[1][-1]["content"]
     assert json.loads(messages[-1][1]["content"])["props"] == {"item": "open"}
     shots = lint("film.json")[1]
-    assert shots[1]["after"] == {"item": "open"}
-    assert shots[1]["shot"]["start"]["cut"]
+    assert shots[1]["shot"]["start"]["state"] == {"item": "open"}
+    assert "change" not in shots[1]["beats"][0] and shots[1]["shot"]["props"] == []
 
 
 def test_another_time_needs_its_own_light(run, story):
@@ -613,3 +619,30 @@ def test_another_time_needs_its_own_light(run, story):
     good = dict(story, scenes=[scene(beat()), dict(later, light="grey morning light")])
     messages = run([bad, good, answer(1), answer(1)], source="Поворот")
     assert "опиши в light" in messages[1][-1]["content"]
+
+
+def test_a_change_off_screen_can_be_undone_on_screen(run, story):
+    story["scenes"] = [
+        scene(beat()),
+        dict(
+            scene(beat(changes=[dict(prop="item", to="closed")])),
+            time_passed=True,
+            light="grey morning light",
+            meanwhile=[dict(prop="item", to="open")],
+        ),
+        dict(scene(beat()), time_passed=True, light="soft daylight"),
+    ]
+    run([story, answer(1), answer(1), answer(1, setup="wide_2")], source="Поворот")
+    doc, shots, _, _ = lint("film.json")
+    assert [s["before"]["item"] for s in shots] == ["closed", "open", "closed"]
+    assert compiled("film.json")["scenes"][1]["props"] == {"item": "open"}
+    # The first light is back, so the first set is used again.
+    assert [s["setup"] for s in shots] == ["wide", "wide_2", "wide"]
+    assert doc["shots"][2]["start"]["cut"]
+
+
+def test_ordinary_words_are_not_the_passage_of_time():
+    assert not SHIFT.search("steady white light in a changing room")
+    assert not PASSAGE.search("The guard on duty that day passes the key")
+    assert PASSAGE.search("Ночь проходит") or PASSAGE.search("Проходит ночь")
+    assert not cyrillic("A woman says: «Привет!»") and cyrillic("Она: «Hi»")

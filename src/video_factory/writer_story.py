@@ -23,12 +23,14 @@ MAX_TAKE = next(
 
 # One fixed light per scene: a change of light is a new scene.
 SHIFT = re.compile(
-    r"\b(transition(s|ing)?|changing|changes|turning|turns|becom(es|ing)|fading|fades|then|later)\b",
+    r"\b(transition(s|ing)?|(chang|turn)(es|s|ing) (in)?to|becom(es|ing)|fades|"
+    r"fading (in)?to|then|later)\b",
     re.I,
 )
 PASSAGE = re.compile(
-    r"\b(time|night|day|hours?|days|weeks?|months?|years?) (passes|pass|goes by|go by)\b|"
-    r"(проходит|проходят|прошл[аои]|прошёл|прошел|наступает|наступила?о?) "
+    r"^\W*((the|an?|one|some|two|three|several|many) )?"
+    r"(time|night|day|hours?|days|weeks?|months?|years?) (passes|pass|goes by|go by)\b|"
+    r"^\W*(проходит|проходят|прошл[аои]|прошёл|прошел|наступает|наступила?о?) "
     r"(\w+ )?(ночь|день|дня|дней|утро|вечер|время|час|часа|часов|недел[яию]|недель|"
     r"месяц|месяца|год|года|лет)\b",
     re.I,
@@ -111,7 +113,8 @@ def english(problems, label, value):
 
 
 def cyrillic(text):
-    return re.search("[а-яё]", text, re.I)
+    """Tell the language of the narration. Quoted lines may be in another one."""
+    return re.search("[а-яё]", re.sub(r'«[^»]*»|"[^"]*"|“[^”]*”', "", text), re.I)
 
 
 def quotes(source):

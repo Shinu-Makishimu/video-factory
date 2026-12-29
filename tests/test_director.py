@@ -1207,3 +1207,27 @@ def test_unknown_language_borrows_a_foreign_sample(doc, tmp_path, monkeypatch):
     config = {"installed": [casting.DESIGNER]}
     assert list(casting.voices(loaded, tmp_path / "v", config)) == ["robot"]
     assert spoken == ["english"]
+
+
+def test_relight_repaints_a_finished_set(doc):
+    name, setup = next(iter(doc["setups"].items()))
+    night = {k: v for k, v in setup.items() if k not in ("picture", "crop")}
+    doc["setups"]["night"] = dict(night, light="blue moonlight", relight=name)
+    first = doc["shots"][0]
+    doc["shots"].append(
+        dict(
+            {k: first[k] for k in ("cast", "beats") if k in first},
+            id="later",
+            setup="night",
+            start={"show": "the same view at night"},
+        )
+    )
+    for beat in doc["shots"][-1]["beats"]:
+        beat.pop("change", None)
+    loaded, shots, _ = compiled(doc)
+    keys = orders(loaded, shots)
+    assert keys["set.night"]["base"] == "set." + name and keys["set.night"]["whole"]
+    assert list(keys).index("set." + name) < list(keys).index("set.night")
+    doc["setups"]["night"]["relight"] = "nowhere"
+    with pytest.raises(ValueError, match="relight needs a drawn setup"):
+        compiled(doc)

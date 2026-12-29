@@ -4,9 +4,14 @@ from .document import AVOID, EMPTY, FPS, MATCH, SIZES, person, pictures, visible
 from .props import species, subject_name
 
 
+def source_setup(setup):
+    """Name the setup whose finished set this one is made from."""
+    return setup.get("relight") or setup.get("crop", {}).get("of")
+
+
 def decorated(doc, name):
     setup = doc["setups"][name]
-    parent = setup.get("crop", {}).get("of")
+    parent = source_setup(setup)
     return bool(setup.get("overlays") or doc["setups"].get(parent, {}).get("overlays"))
 
 
@@ -15,11 +20,11 @@ def orders(doc, shots):
     result = {}
     used = {}
     for shot in shots:
-        # The set a crop is cut from has to be drawn first.
-        source = doc["setups"][shot["setup"]].get("crop", {}).get("of")
-        used.update(
-            dict.fromkeys([source, shot["setup"]] if source else [shot["setup"]])
-        )
+        # The set another one is made from has to be drawn first.
+        chain = [shot["setup"]]
+        while source := source_setup(doc["setups"][chain[0]]):
+            chain.insert(0, source)
+        used.update(dict.fromkeys(chain))
     for name in used:
         setup = doc["setups"][name]
         place = doc["places"][setup["place"]]
@@ -30,6 +35,18 @@ def orders(doc, shots):
                 else dict(picture=setup.get("picture") or place["picture"])
             )
             result["set." + name] = dict(source, crop=crop, check=[])
+            continue
+        if "relight" in setup:
+            result["set." + name] = dict(
+                refs=[],
+                base="set." + setup["relight"],
+                whole=True,
+                prompt="Change only the lighting and weather of Reference 1. New "
+                f"lighting: {setup['light']}. Keep the camera, framing, room or "
+                "landscape and every object exactly where they are. Nobody is in the "
+                f"picture. Style: {doc['style']}. No new text.",
+                check=EMPTY,
+            )
             continue
         if "picture" in setup:
             result["set." + name] = dict(picture=setup["picture"], check=[])

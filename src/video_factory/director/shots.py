@@ -55,6 +55,16 @@ def review(doc):
                 problems.append(f"setup {name}: overlay {number}: {exc}")
         if setup["place"] not in doc["places"]:
             problems.append(f"setup {name}: unknown place {setup['place']}")
+        elif "relight" in setup:
+            source = doc["setups"].get(setup["relight"], {"relight": name})
+            if "relight" in source or source["place"] != setup["place"]:
+                problems.append(
+                    f"setup {name}: relight needs a drawn setup of the same place"
+                )
+            if "light" not in setup or {"picture", "crop"} & setup.keys():
+                problems.append(
+                    f"setup {name}: relight needs light and no picture or crop"
+                )
         elif crop := setup.get("crop"):
             at = f"setup {name}: crop "
             if max(crop["left"], crop["top"]) + crop["width"] > 1:
@@ -81,6 +91,11 @@ def review(doc):
         for who, look in shot.get("wear", {}).items():
             if who not in cast or look not in doc["cast"].get(who, {}).get("looks", {}):
                 problems.append(where + f"{who} has no look {look} here")
+        for prop, state in shot.get("start", {}).get("state", {}).items():
+            if prop in states:
+                states[prop] = state
+            else:
+                problems.append(where + f"start.state: unknown prop {prop}")
         before = {k: states[k] for k in props if k in states}
         beats = []
         changes = 0

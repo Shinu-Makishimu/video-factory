@@ -26,7 +26,7 @@ CHECK = FIELDS["shots"]["items"]["properties"]["check"]["items"]["properties"]
 COUNT = EMPTY[0]["ask"]
 CROWD = re.compile(
     r"\b(people|persons?|characters?|crowds?|crowded|groups?|audience|passersby|passers-by|"
-    r"pedestrians?|visitors?|guests?|customers?|workers?|staff|figures?|faces?|"
+    r"pedestrians?|visitors?|guests?|customers?|workers?|figures?|"
     r"humans?|wom[ae]n|m[ae]n|boys?|girls?|children|child|adults?|extras?|bystanders?)\b",
     re.I,
 )
@@ -40,7 +40,6 @@ def shots(count):
     return record(
         setup=TEXT,
         camera=TEXT,
-        light=TEXT,
         framed=array(TEXT),
         props=array(TEXT),
         start=TEXT,
@@ -187,6 +186,22 @@ def checks(doc, take, answer, shot, opening, closing, last):
         shot["check"] = result
 
 
+def lit(doc, setup, light):
+    """Return the setup with this view and light, named anew if there is none yet."""
+    known = doc["setups"][setup]
+    if known["light"] == light:
+        return setup, known
+    root = known.get("relight", setup)
+    for name, item in doc["setups"].items():
+        if root in (name, item.get("relight")) and item["light"] == light:
+            return name, item
+    number = 2
+    while f"{root}_{number}" in doc["setups"]:
+        number += 1
+    entry = {k: v for k, v in known.items() if k != "relight"}
+    return f"{root}_{number}", dict(entry, light=light, relight=root)
+
+
 def assemble(doc, take, answer, cameras, target):
     setup = answer["setup"]
     if setup in FILES:
@@ -194,8 +209,10 @@ def assemble(doc, take, answer, cameras, target):
     known = doc["setups"].get(setup)
     if known and known["place"] != take["place"]:
         raise Rejected("setup занят в другом месте, выбери новый id")
+    if known:
+        setup, known = lit(doc, setup, take["light"])
     errors = []
-    for key in ("camera", "light", "start", "end"):
+    for key in ("camera", "start", "end"):
         if answer[key].strip():
             english(errors, key, answer[key])
     for action in answer["actions"]:
@@ -227,7 +244,7 @@ def assemble(doc, take, answer, cameras, target):
     # A prop outside the picture would be checked in vain and spoil good takes.
     if odd := set(answer["props"]) - set(take["props"]):
         raise Rejected(f"props: нет в сцене {sorted(odd)}, есть {list(take['props'])}")
-    changed = [*take["meanwhile"], *(k for b in beats for k in changes(b))]
+    changed = [k for b in beats for k in changes(b)]
     props = list(dict.fromkeys([*changed, *answer["props"]]))
     cast = list(dict.fromkeys(framed + required))
     shot = dict(
@@ -237,27 +254,21 @@ def assemble(doc, take, answer, cameras, target):
         props=props,
         beats=actions(doc, beats, answer["actions"]),
     )
-    # The light belongs to the camera, so another time of day overrides it.
-    base_light = last["base_light"] if last else take["light"]
-    if take["light"] != base_light:
-        shot["light"] = take["light"]
-    if take["meanwhile"]:
-        # Directions change states only in beats. The opening picture shows it already.
-        first = shot["beats"][0]
-        first["change"] = {**take["meanwhile"], **first.get("change", {})}
     if wear := {p: o for p, o in take["wear"].items() if p in framed}:
         shot["wear"] = wear
     if not matches or any(last["props"][k] != take["props"][k] for k in props):
         shot["start"] = dict(show=answer["start"], cast=opening)
-        if known:
+        if last:
             shot["start"]["cut"] = True
+        if take["meanwhile"]:
+            shot["start"]["state"] = take["meanwhile"]
     if any(b["changes"] or b["enters"] or b["leaves"] for b in beats):
         shot["end"] = dict(show=answer["end"], cast=closing)
     checks(doc, take, answer, shot, opening, closing, last)
     camera = known or dict(
         place=take["place"],
         camera=answer["camera"],
-        light=answer["light"].strip() or take["light"],
+        light=take["light"],
     )
     candidate = dict(
         doc, setups={**doc["setups"], setup: camera}, shots=[*doc["shots"], shot]
@@ -270,7 +281,6 @@ def assemble(doc, take, answer, cameras, target):
         scene=take["scene"],
         cast=closing,
         props=take["after"],
-        base_light=base_light,
         in_a_row=last["in_a_row"] + 1 if adjacent else 1,
         show=answer["end"].strip() or shot["beats"][-1]["do"],
     )

@@ -211,6 +211,10 @@
           "light": {
             "$ref": "#/$defs/text"
           },
+          "relight": {
+            "$ref": "#/$defs/text",
+            "description": "Another setup whose finished set is repainted in the light of this one: same view, another time of day."
+          },
           "overlays": {
             "type": "array",
             "items": {
@@ -372,6 +376,12 @@
                     }
                   }
                 }
+              },
+              "state": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": { "$ref": "#/$defs/text" },
+                "description": "New prop states when this shot opens: what changed off screen since the shot before."
               },
               "cut": {
                 "const": true,
