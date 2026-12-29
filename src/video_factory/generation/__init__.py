@@ -1,11 +1,9 @@
 """Serialize work and persist input fingerprints before calling a provider."""
 
 import logging
-import os
 import re
 import shutil
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
 
 from video_factory import assembly, postprocessing
@@ -22,23 +20,7 @@ from video_factory.providers.local import verify_workers
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
 from video_factory.qa import continuity, semantic, speech
-from video_factory.storage import digest, environment, read, write
-
-
-@contextmanager
-def exclusive(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as f:
-        f.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+from video_factory.storage import digest, environment, exclusive, read, write
 
 
 def anchored(cache, frame, background):
@@ -62,9 +44,11 @@ def errors(exc):
     return [str(exc) or type(exc).__name__, *(errors(parent) if parent else [])]
 
 
-def boundary_image(cache, video, index):
+def boundary_image(cache, video, index=None):
     """Index decoded pixels separately from the source container and its metadata."""
     stream = postprocessing.media.probe(video)[1]
+    if index is None:
+        index = int(stream["nb_frames"]) - 1
     if not 0 <= index < int(stream["nb_frames"]):
         raise ValueError("Invalid retained boundary")
     frame = cache.stage(
@@ -180,8 +164,7 @@ def render_unit(
     elif request:
         if unit["previous_frame"]:
             previous = preceding(snapshot, unit, outputs)
-            index = int(postprocessing.media.probe(previous)[1]["nb_frames"]) - 1
-            frame = boundary_image(shared, previous, index)
+            frame = boundary_image(shared, previous)
             if "background" in unit:
                 frame = anchored(shared, frame, unit["background"])
             request = dict(

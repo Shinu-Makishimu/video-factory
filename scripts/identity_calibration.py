@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from video_factory.director import MATCH
+from video_factory.director.document import MATCH
 from video_factory.director.storyboard import grade
 from video_factory.storage import digest, environment, read
 

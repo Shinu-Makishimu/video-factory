@@ -4,14 +4,15 @@ import re
 import shutil
 from pathlib import Path
 
-from video_factory.generation import exclusive, execute
+from video_factory.generation import execute
 from video_factory.planner import plan
 from video_factory.postprocessing import fingerprint, media
 from video_factory.providers.server import render_server
 from video_factory.providers.wangp import WanGP
-from video_factory.storage import environment, write
+from video_factory.storage import environment, exclusive, write
 
-from . import FPS, RATE, SIZES, cast_pictures, load, orders, portraits, review, scenario
+from . import cast_pictures, load, orders, portraits, review, scenario
+from .document import FPS, RATE, SIZES
 from .storyboard import storyboard
 from .voices import voices
 

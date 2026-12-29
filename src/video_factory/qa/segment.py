@@ -17,7 +17,8 @@ def mask(folder, edited, phrases, config):
     )
     work = folder / ("segment-" + key[:16])
     output = work / "masks.json"
-    if not output.exists() or not Path(read(output)[0]["mask"]).is_file():
+    path = Path(read(output)[0]["mask"]) if output.exists() else None
+    if not path or not path.is_file():
         device, _ = speech.choose_device(model, config)
         cfg = dict(model=str(model), python=str(config["python"]))
 
@@ -38,5 +39,5 @@ def mask(folder, edited, phrases, config):
             if device == "cpu":
                 raise
             run("cpu")
-    path = Path(read(output)[0]["mask"])
+        path = Path(read(output)[0]["mask"])
     return path, fingerprint([key, digest(path)])[:16]

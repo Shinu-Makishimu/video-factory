@@ -1,10 +1,12 @@
 """Single-scene finishing. A new attempt never writes into a previous one."""
 
+import copy
 import hashlib
 import json
 import subprocess
 import time
 import uuid
+from itertools import combinations
 from math import ceil
 from pathlib import Path
 
@@ -96,6 +98,25 @@ def talk(lip, w, h, frames):
     )
 
 
+def guide_frames(duration):
+    """Round up to a length the lip model accepts at 25 fps."""
+    return max(33, 4 * ceil((duration * 25 - 1) / 4) + 1)
+
+
+def follow(folder, guide, wav, lip, w, h, frames, **extra):
+    """Redraw the guide video so that its mouth follows the recording."""
+    audio = media.ff(folder / "guide.wav", "-i", wav, "-af", "apad", "-t", frames / 25)
+    settings = talk(lip, w, h, frames)
+    settings.update(
+        **extra,
+        video_guide=guide,
+        video_prompt_type="GUV",
+        audio_guide=audio,
+        denoising_strength=lip.get("strength", 0.65),
+    )
+    return generate(folder, settings, True)
+
+
 def native(folder, lip, lines):
     speakers = lip["speakers"]
     frames = lip["frames"]
@@ -120,7 +141,7 @@ def patch(folder, src, wav, line, lip):
         raise ValueError("Invalid mouth ROI")
     start = line["start"]
     duration = line["end"] - start
-    frames = max(33, 4 * ceil((duration * 25 - 1) / 4) + 1)
+    frames = guide_frames(duration)
     if "tracked_face" in line:
         from .regions import tracked
         from .singing import perform
@@ -153,15 +174,7 @@ def patch(folder, src, wav, line, lip):
         "-frames:v",
         frames,
     )
-    audio = media.ff(folder / "guide.wav", "-i", wav, "-af", "apad", "-t", frames / 25)
-    s = talk(lip, w, h, frames)
-    s.update(
-        video_guide=guide,
-        video_prompt_type="GUV",
-        audio_guide=audio,
-        denoising_strength=lip.get("strength", 0.65),
-    )
-    generated = generate(folder, s, True)
+    generated = follow(folder, guide, wav, lip, w, h, frames)
     if media.info(generated)[0] + 0.04 < duration:
         raise ValueError("Short generated interval")
     graph = f"[1:v]scale={w}:{h},crop={r}:{b}:{x}:{y},setpts=PTS-STARTPTS+{start}/TB[m];[0:v][m]overlay={x}:{y}:enable='gte(t,{start})*lt(t,{line['end']})':eof_action=pass[v]"
@@ -200,6 +213,60 @@ def effect(folder, p, t):
     return generate(folder, dict(t, video=segment, duration=d))
 
 
+def check_regions(lines, mode):
+    """Reject mouth regions that cannot be tracked or that two speakers share."""
+    for line in lines:
+        if "tracked_face" in line:
+            x, y, w, h = line["tracked_face"]
+            if mode != "post" or "roi" not in line:
+                raise ValueError("Tracked face requires post ROI")
+            u, v, a, b = line["roi"]
+            if (
+                w != h
+                or min(a, b) < 2
+                or not (x <= u and y <= v and u + a <= x + w and v + b <= y + h)
+            ):
+                raise ValueError("Use square context around ROI")
+    if mode == "post" and any("roi" not in t for t in lines):
+        raise ValueError("Each speech interval requires ROI")
+    if mode == "post":
+        for t, other in combinations(lines, 2):
+            if other["speaker"] == t["speaker"]:
+                continue
+            x, y, w, h = t["roi"]
+            a, b, c, d = other["roi"]
+            if (
+                x < a + c
+                and a < x + w
+                and y < b + d
+                and b < y + h
+                and max(t["start"], other["start"]) < min(t["end"], other["end"])
+            ):
+                raise ValueError("Overlapping speaker regions")
+
+
+def required_models(requests, mode, lip, music, effects, output):
+    models = {
+        r.get("provider") or r["model_type"] for r in requests if isinstance(r, dict)
+    }
+    if mode != "disabled":
+        models.add(
+            "infinitetalk_multi"
+            if mode == "native" and len(lip["speakers"]) == 2
+            else "infinitetalk"
+        )
+    if music.get("enabled") and music["provider"] != "file":
+        models.add(music["model"])
+    if "seedvr2" in output:
+        models.add("seedvr2")
+    for t in effects:
+        if t["provider"] == "mmaudio":
+            if t["end"] - t["start"] < 1:
+                raise ValueError("MMAudio requires at least one second")
+            models.add("mmaudio")
+    return sorted(models)
+
+
 def run(
     path,
     root=None,
@@ -213,8 +280,6 @@ def run(
     steps=None,
 ):
     path = Path(path).resolve()
-    import copy
-
     spec = copy.deepcopy(document) if document is not None else read(path)
     original_spec = copy.deepcopy(spec)
     schema = read(DATA / "schemas/scenario.v3.schema.json")
@@ -262,35 +327,7 @@ def run(
             or lip["frames"] % 4 != 1
         ):
             raise ValueError("Invalid speaker map or frame count")
-    for line in lines:
-        if "tracked_face" in line:
-            x, y, w, h = line["tracked_face"]
-            if mode != "post" or "roi" not in line:
-                raise ValueError("Tracked face requires post ROI")
-            u, v, a, b = line["roi"]
-            if (
-                w != h
-                or min(a, b) < 2
-                or not (x <= u and y <= v and u + a <= x + w and v + b <= y + h)
-            ):
-                raise ValueError("Use square context around ROI")
-    if mode == "post" and any("roi" not in t for t in lines):
-        raise ValueError("Each speech interval requires ROI")
-    if mode == "post":
-        for t in lines:
-            for other in lines:
-                if other["speaker"] == t["speaker"]:
-                    continue
-                x, y, w, h = t["roi"]
-                a, b, c, d = other["roi"]
-                if (
-                    x < a + c
-                    and a < x + w
-                    and y < b + d
-                    and b < y + h
-                    and max(t["start"], other["start"]) < min(t["end"], other["end"])
-                ):
-                    raise ValueError("Overlapping speaker regions")
+    check_regions(lines, mode)
     if "source" in spec:
         src = asset(spec["source"])
     for t in lines + effects + o.get("overlays", []):
@@ -329,27 +366,7 @@ def run(
         if files is not None:
             files[str(o["font"])] = digest(o["font"])
     if validate:
-        models = {
-            r.get("provider") or r["model_type"]
-            for r in requests
-            if isinstance(r, dict)
-        }
-        if mode != "disabled":
-            models.add(
-                "infinitetalk_multi"
-                if mode == "native" and len(lip["speakers"]) == 2
-                else "infinitetalk"
-            )
-        if music.get("enabled") and music["provider"] != "file":
-            models.add(music["model"])
-        if "seedvr2" in o:
-            models.add("seedvr2")
-        for t in effects:
-            if t["provider"] == "mmaudio":
-                if t["end"] - t["start"] < 1:
-                    raise ValueError("MMAudio requires at least one second")
-                models.add("mmaudio")
-        return sorted(models)
+        return required_models(requests, mode, lip, music, effects, o)
     root = Path(root or environment()["runs"] / "finish").resolve()
     cache = Cache(root, redo)
     stage = cache.stage

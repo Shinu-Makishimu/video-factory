@@ -17,8 +17,8 @@ def ff(out, *args):
     return out
 
 
-def info(p):
-    d, v, data = probe(p)
+def info(p, probed=None):
+    d, v, data = probed or probe(p)
     a = next((x for x in data["streams"] if x["codec_type"] == "audio"), None)
     return (
         float(v.get("duration", d)),

@@ -1,8 +1,6 @@
 """Single visible singer, fixed or tracked face context and mouth rectangle."""
 
-from math import ceil
-
-from video_factory.postprocessing import generate, media, talk
+from video_factory.postprocessing import follow, guide_frames, media
 
 
 def validate(lip, w, h):
@@ -22,7 +20,7 @@ def perform(folder, src, wav, lip):
     validate(lip, w, h)
     x, y, size = lip["face"]
     u, v, a, b = lip["mouth"]
-    frames = max(33, 4 * ceil((duration * 25 - 1) / 4) + 1)
+    frames = guide_frames(duration)
     side = lip.get("resolution", 384)
     if lip.get("tracked"):
         from .regions import tracked
@@ -60,22 +58,22 @@ def perform(folder, src, wav, lip):
         "-crf",
         12,
     )
-    audio = media.ff(folder / "guide.wav", "-i", wav, "-af", "apad", "-t", frames / 25)
-    settings = talk(lip, side, side, frames)
-    settings.update(
+    generated = follow(
+        folder,
+        guide,
+        wav,
+        lip,
+        side,
+        side,
+        frames,
         overrides=f"memory_profile={lip.get('memory_profile', 5)}",
-        video_guide=guide,
-        video_prompt_type="GUV",
-        audio_guide=audio,
-        denoising_strength=lip.get("strength", 0.65),
     )
-    generated = generate(folder, settings, True)
     seconds, rate, gw, gh, _ = media.info(generated)
-    if lip.get("guide_only") and (seconds + 0.04 < duration or rate != 25 or gw != gh):
-        from .regions import AlignmentError
-
-        raise AlignmentError("Invalid performance timing or geometry")
     if seconds + 0.04 < duration or rate != 25 or gw != gh:
+        if lip.get("guide_only"):
+            from .regions import AlignmentError
+
+            raise AlignmentError("Invalid performance timing or geometry")
         raise ValueError("Unexpected InfiniteTalk guide timing or shape")
     if lip.get("guide_only"):
         return generated

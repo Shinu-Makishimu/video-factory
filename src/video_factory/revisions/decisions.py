@@ -185,7 +185,7 @@ def state(doc, snap, args=None, *, generated=()):
                 ):
                     raise ValueError(f"Locked {name}. Unlock first")
                 for target in targets:
-                    u = next(u for u in snap["units"] if u["id"] == target["scene"])
+                    u = snap["units"][positions[target["scene"]]]
                     if "picture" in target["locks"] and (
                         (name == "soundtrack" and u.get("singing"))
                         or (
@@ -206,11 +206,7 @@ def state(doc, snap, args=None, *, generated=()):
                     if name not in r["explicit"]:
                         r["explicit"].append(name)
             elif op == "lock":
-                duration = next(
-                    u["duration_seconds"]
-                    for u in snap["units"]
-                    if u["id"] == row["scene"]
-                )
+                duration = snap["units"][positions[row["scene"]]]["duration_seconds"]
                 start, end = event.get("range", [0, duration])
                 if not 0 <= start < end <= duration or name in row["locks"]:
                     raise ValueError("Invalid or conflicting lock")

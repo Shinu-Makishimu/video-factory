@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import contextmanager
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -126,3 +127,20 @@ def environment():
 
 PACKAGE = Path(__file__).resolve().parents[1]
 DATA = PACKAGE if (PACKAGE / "schemas").exists() else PACKAGE.parents[1]
+
+
+@contextmanager
+def exclusive(path):
+    """Hold a lock file, so that two processes never do the same work."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as f:
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield

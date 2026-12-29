@@ -171,7 +171,7 @@ def test_singing_intervals(workspace, monkeypatch):
 
 
 def test_static_patch_and_master(workspace, monkeypatch):
-    from video_factory.postprocessing import singing
+    from video_factory import postprocessing
     from video_factory.postprocessing.media import info
 
     monkeypatch.setattr("video_factory.generation.verify_workers", lambda *args: None)
@@ -220,7 +220,7 @@ def test_static_patch_and_master(workspace, monkeypatch):
             "libx264",
         )
 
-    monkeypatch.setattr(singing, "generate", worker)
+    monkeypatch.setattr(postprocessing, "generate", worker)
     result = execute("job.json")
     assert len(calls) == 1
     assert all(Path(item["interval"]).is_file() for item in result["scenes"])
