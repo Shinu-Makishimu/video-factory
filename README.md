@@ -1,6 +1,6 @@
 # Video Factory
 
-> **This is a test project.** It explores generation done purely by LLMs. It is not a product: there are no releases, no support and no promise of stable results. Active work ended in December 2026.
+> **This is a test project.** It explores generation done purely by LLMs. It is not a product: there are no releases, no support and no promise of stable results. It was [closed](ROADMAP.md) in December 2026.
 
 **What it does.** One [direction file](docs/direction.md) goes in, a finished film comes out. Everything runs on one local computer. A language model writes the direction, other models draw the storyboard, film the shots, voice them and check the result. The [studio window](docs/studio.md) covers the whole way in a browser.
 
@@ -8,9 +8,9 @@
 
 **Documentation in Russian.** [Studio window](docs/studio.md) | [Direction file](docs/direction.md) | [Scenario writer](docs/scenario-writer.md) | [Tests and why Playwright](docs/testing.md)
 
-See the [7.5 continuity plan](docs/continuity-gate.md) for strict review, fresh renders and selective retries of existing runs.
+See the [7.5 continuity guide](docs/continuity-gate.md) for strict review, fresh renders and selective retries of existing runs.
 
-Use the [7.6 and 7.7 revision CLI](docs/revisions.md) to compare runs, select existing takes, protect a performance and assemble an edit offline. The [revision plan](docs/revision-workflow.md) describes the wider roadmap.
+Use the [7.6 and 7.7 revision CLI](docs/revisions.md) to compare runs, select existing takes, protect a performance and assemble an edit offline.
 
 [Timed dialogue, hybrid audio and environment review](docs/dialogue-and-environment.md)
 

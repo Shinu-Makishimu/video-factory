@@ -1,6 +1,6 @@
 # Timed dialogue and environment review
 
-Both speech checks include source-only scenes. Without a timed script, hybrid reports detected speech in those cuts as `unknown_script` and leaves the audio alone. The [revision plan](revision-workflow.md) describes how to retain script timing across edits.
+Both speech checks include source-only scenes. Without a timed script, hybrid reports detected speech in those cuts as `unknown_script` and leaves the audio alone.
 
 The script check retries unusually sparse voice spans at shorter pauses and protects skipped speech that resembles missing words. Long unmatched prefixes or suffixes (`glued`) are advisory on finished takes, while sound-first selection prefers clean or successfully cleaned drafts before considering the shortest affected spans and finally drafts with separate extra voice.
 

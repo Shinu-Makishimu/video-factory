@@ -1,6 +1,4 @@
-# 7.5 development plan
-
-For the proposed workflow across multiple runs, see [revision and take management](revision-workflow.md). The [semantic continuity plan](semantic-continuity/plan.md) covers shot evidence and measurement calibration.
+# 7.5 strict continuity
 
 ## Operator guide
 
@@ -13,17 +11,6 @@ Use `video-factory render SCENARIO --fresh --continuity strict --retries 1` to b
 Declared static shots with an environment asset are checked for a sustained palette shift affecting at least three corners for half a second. The default mean difference from the reference is over 36 and the shift from the shot anchor must exceed 75 percent of that threshold. The environment threshold can override 36. Camera and lighting intervals and explicit cuts reset the anchor. Subject occlusion can mislead this check. Similar palettes and incorrect initial frames can evade it. Reference warnings and same-location cut differences are advisory.
 
 Inspect status.json, attempts and QA receipts. A failed extra sample is recorded with its errors in attempts and the original take is kept. A sample whose submission has no known outcome ends the retries for that scene, including on resume, until its receipt is reconciled with the provider. Strict failures return exit 2 and expose review_export in place of final. A completed run still requires human review. Report mode never regenerates due to findings. Default commands without these options keep their original behavior.
-
-## Delivery sequence
-
-The factory takes one v4 JSON document for a short shot, a multi-scene episode or a long performance. Keep the authored timeline, sound, camera direction and references intact. Keep operational budgets separate from creative direction.
-
-1. Extend 7.3 observations with incident intervals, reference warnings and persistent environment checks. Respect directed motion, cuts and light changes. Compare adjacent shots sharing a declared location separately from the 7.4 cut protection rule.
-2. Add a strict render policy with finite alternative seeds. Retain source receipts and compare candidates before assembly. Reuse unaffected masters when reviewing historical runs. A fresh run must bypass all scene master receipts. Keep technical completion separate from approval.
-3. Verify with short synthetic clips, arbitrary frame rates, existing long-scene and master audio tests. Compare a prior episode against an independent fresh render and review the original, inputs and candidates through WanGP. Record false alarms and missed failures.
-4. Next add explicit per-boundary composition tolerances, calibrated segmentation and subject scale checks, then speech and speaker consistency gates before automated promotion. Measure detection precision, missed incidents and GPU cost by duration. Extend recovery tests to interrupted multi-hour jobs and streaming reports.
-
-Keep 7.1 frame and overlap accounting, 7.2 soundtrack sample checks and 7.4 preview isolation. Release requires human review of dialogue, identity and seams. A seed change can change native speech.
 
 ## Private offline review
 
